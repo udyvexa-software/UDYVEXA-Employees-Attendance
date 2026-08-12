@@ -22,6 +22,8 @@ import { getInstituteModel } from "./models/Institute.js";
 import { getFRPModel } from "./models/FRP.js";
 import { getPayrollMemberModel } from "./models/PayrollMember.js";
 import { getPayslipModel } from "./models/Payslip.js";
+import { getLeaveModel } from "./models/Leave.js";
+import { getHolidayModel } from "./models/Holiday.js";
 
 // Routes
 import { setupMiddleware } from "./config/middleware.js";
@@ -94,11 +96,20 @@ async function connectDB() {
     return global.dbConnectingPromise;
   }
 
+function formatMongoUri(uri) {
+  if (!uri) return uri;
+  return uri.replace(/^(mongodb(?:\+srv)?:\/\/[^:]+:)([^@]+)@(.*)$/, (match, prefix, password, suffix) => {
+    const encodedPassword = encodeURIComponent(decodeURIComponent(password));
+    return `${prefix}${encodedPassword}@${suffix}`;
+  });
+}
+
   global.dbConnectingPromise = (async () => {
     try {
+      const mongoUri = formatMongoUri(process.env.MONGO_URI_ADMINCORE);
       // Connect to primary cluster ONCE instead of opening 4 separate SSL socket pools
       const primaryConn = await mongoose
-        .createConnection(process.env.MONGO_URI_ADMINCORE, mongooseOptions)
+        .createConnection(mongoUri, mongooseOptions)
         .asPromise();
 
       // Create database handles instantly (0ms) sharing the single connection pool
@@ -130,6 +141,8 @@ async function connectDB() {
       getFRPModel();
       getPayrollMemberModel();
       getPayslipModel();
+      getLeaveModel();
+      getHolidayModel();
 
       global.dbConnected = true;
       console.log("⚡ Single connection pool established for all 4 MongoDB databases");

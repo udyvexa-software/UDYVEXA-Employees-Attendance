@@ -9,7 +9,7 @@ export function getLeaveModel() {
     mongoose;
 
   if (conn.models.Leave) {
-    delete conn.models.Leave;
+    return conn.models.Leave;
   }
 
   const leaveSchema = new mongoose.Schema({
