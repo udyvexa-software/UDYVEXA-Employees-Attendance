@@ -40,7 +40,7 @@ app.set("trust proxy", 1);
 const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
-  "https://aspire-admin-dashboard-main.vercel.app",
+  "https://aspire-admin-dashboard-main-fronten.vercel.app",
   "https://aspire-admin-dashboard-brown.vercel.app",
   "https://aspireteam.aspirenext.in",
 ];
