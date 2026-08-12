@@ -1,0 +1,1181 @@
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import axios from "../../../axiosConfig";
+import { motion } from "framer-motion";
+import {
+  Plus,
+  Search,
+  Trash2,
+  Eye,
+  User,
+  Calendar,
+  Pencil,
+  FileDown,
+  Filter,
+} from "lucide-react";
+import CreateTaskModal from "../tasks/CreateTaskModal";
+import RequestModal from "../tasks/RequestModal";
+import TaskDetailsModal from "../tasks/TaskDetailsModal";
+import DeleteTaskModal from "../modals/DeleteTaskModal";
+import SearchableDropdown from "../attendance/SearchableDropdown";
+import { DotLottieReact } from "@lottiefiles/dotlottie-react";
+import boo from "../../../assets/lottiefiles/empty_ghost.lottie";
+import CreateDailyUpdateModal from "../tasks/CreateDailyUpdateModal";
+import Select from "react-select";
+import { utils, writeFile } from "xlsx";
+
+import { getCache, setCache } from "../../../utils/apiCache";
+import SkeletonLoader, { TableSkeleton } from "../layout/SkeletonLoader";
+import RefreshingIndicator from "../layout/RefreshingIndicator";
+
+// Helper for date formatting
+const formatDate = (date) => new Date(date).toLocaleDateString("en-CA");
+
+// Color coding for priority
+const priorityColors = {
+  High: "bg-red-100 text-red-800",
+  Medium: "bg-yellow-100 text-yellow-800",
+  Low: "bg-green-100 text-green-800",
+};
+
+const statusColors = {
+  Pending: "bg-yellow-100 text-yellow-800",
+  "In Progress": "bg-blue-100 text-blue-800",
+  Completed: "bg-green-100 text-green-800",
+};
+
+const TasksSection = ({
+  role,
+  admin,
+  onTasksSeen,
+  selectedTask,
+  setSelectedTask,
+}) => {
+  const userKey = admin?._id || admin?.email || "global";
+  const cacheKey = `tasks:${role}:${userKey}`;
+  const initialCache = getCache(cacheKey, userKey);
+  const hasCache = !!initialCache;
+
+  const [tasks, setTasks] = useState(() => initialCache?.tasks || []);
+  const [createdTasks, setCreatedTasks] = useState(() => initialCache?.createdTasks || []);
+  const [dailyUpdates, setDailyUpdates] = useState(() => initialCache?.dailyUpdates || []);
+  const [loading, setLoading] = useState(!hasCache);
+  const [refreshing, setRefreshing] = useState(hasCache);
+  const [subordinates, setSubordinates] = useState(() => initialCache?.subordinates || []);
+  const [isManager, setIsManager] = useState(() => initialCache?.isManager || false);
+  const [admins, setAdmins] = useState(() => initialCache?.admins || []);
+  const [userIdToNameMap, setUserIdToNameMap] = useState(() => initialCache?.userIdToNameMap || {});
+
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
+  const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [taskToDelete, setTaskToDelete] = useState(null);
+  const [currentRequestTask, setCurrentRequestTask] = useState(null);
+  const [isCreateUpdateModalOpen, setIsCreateUpdateModalOpen] = useState(false);
+  const [editingUpdate, setEditingUpdate] = useState(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedAdmin, setSelectedAdmin] = useState(null);
+  const [allDailyUpdates, setAllDailyUpdates] = useState([]);
+  const [
+    selectedAdminForDailyUpdates,
+    setSelectedAdminForDailyUpdates,
+  ] = useState({ value: "all", label: "All Staff" });
+  const [dateRange, setDateRange] = useState({
+    startDate: new Date(new Date().setDate(1)).toISOString().split("T")[0],
+    endDate: new Date().toISOString().split("T")[0],
+  });
+
+  const [activeTab, setActiveTab] = useState(() =>
+    role === "Supreme" ? "assignTasks" : "assignedTasks"
+  );
+  const [assignedStatusFilter, setAssignedStatusFilter] = useState("Pending");
+
+  const displayAssignedTasks = useMemo(() => {
+    return tasks.filter((task) => {
+      if (assignedStatusFilter === "All") return true;
+      return task.status === assignedStatusFilter;
+    });
+  }, [tasks, assignedStatusFilter]);
+
+  const activeModalTaskRef = useRef(null);
+
+  useEffect(() => {
+    if (selectedTask) {
+      if (role === "Supreme") {
+        openDetailsModal(selectedTask);
+      } else {
+        openRequestModal(selectedTask);
+      }
+    }
+  }, [selectedTask, role]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const fetchInitialData = async () => {
+      const cached = getCache(cacheKey, userKey);
+      if (!cached) setLoading(true);
+      else setRefreshing(true);
+
+      if (role === "Supreme") {
+        try {
+          const [adminsRes, supremeAdminsRes, tasksRes] = await Promise.all([
+            axios.get("/admin/all"),
+            axios.get("/admin/supreme"),
+            axios.get("/tasks"),
+          ]);
+
+          if (!isMounted) return;
+
+          const allAdmins = [
+            ...(adminsRes.data?.data || []),
+            ...(supremeAdminsRes.data?.data || []),
+          ];
+
+          const userMap = allAdmins.reduce((acc, u) => {
+            acc[u._id] = u.name;
+            return acc;
+          }, {});
+          setUserIdToNameMap(userMap);
+
+          const adminOptions = allAdmins.map((a) => ({
+            value: a._id,
+            label: a.name,
+          }));
+          const adminList = [{ value: "all", label: "All Staff" }, ...adminOptions];
+          setAdmins(adminList);
+          const tasksData = tasksRes.data || [];
+          setTasks(tasksData);
+
+          setCache(
+            cacheKey,
+            {
+              tasks: tasksData,
+              createdTasks: [],
+              dailyUpdates: [],
+              subordinates: [],
+              isManager: false,
+              admins: adminList,
+              userIdToNameMap: userMap,
+            },
+            userKey
+          );
+        } catch (err) {
+          console.error("Failed to fetch supreme tasks data", err);
+        } finally {
+          if (isMounted) {
+            setLoading(false);
+            setRefreshing(false);
+          }
+        }
+      } else {
+        // Normal Admin (Manager or Employee)
+        try {
+          // Fetch ALL endpoints in a SINGLE parallel batch to eliminate waterfall latency!
+          const [subordinatesRes, rolesRes, tasksRes, updatesRes, createdTasksRes] =
+            await Promise.all([
+              axios.get("/admin/subordinates").catch(() => ({ data: { data: [] } })),
+              axios.get("/roles").catch(() => ({ data: { data: [] } })),
+              axios.get("/tasks").catch(() => ({ data: [] })),
+              axios.get("/daily-updates").catch(() => ({ data: [] })),
+              axios.get("/tasks?type=assigned_by").catch(() => ({ data: [] })),
+            ]);
+
+          if (!isMounted) return;
+
+          const subs = subordinatesRes.data?.data || [];
+          setSubordinates(subs);
+
+          const allRoles = rolesRes.data?.data || [];
+          const myRole = allRoles.find((r) => r.name === admin?.role);
+          const isManagerRole =
+            myRole?.type === "Manager" ||
+            admin?.role === "Manager" ||
+            role === "Manager" ||
+            role === "Supreme";
+          setIsManager(isManagerRole);
+
+          const tasksData = Array.isArray(tasksRes.data) ? tasksRes.data : [];
+          const updatesData = Array.isArray(updatesRes.data) ? updatesRes.data : [];
+          const createdData = Array.isArray(createdTasksRes.data) ? createdTasksRes.data : [];
+
+          setTasks(tasksData);
+          setDailyUpdates(updatesData);
+          setCreatedTasks(createdData);
+
+          setCache(
+            cacheKey,
+            {
+              tasks: tasksData,
+              createdTasks: createdData,
+              dailyUpdates: updatesData,
+              subordinates: subs,
+              isManager: isManagerRole,
+              admins: [],
+              userIdToNameMap: {},
+            },
+            userKey
+          );
+
+          axios.post("/tasks/mark-seen").catch(() => {});
+          if (onTasksSeen) onTasksSeen();
+        } catch (err) {
+          console.error("Failed to fetch tasks data", err);
+        } finally {
+          if (isMounted) {
+            setLoading(false);
+            setRefreshing(false);
+          }
+        }
+      }
+    };
+
+    fetchInitialData();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [role, admin, cacheKey, userKey]);
+
+  // Separate effect for Supreme Daily Updates filtering
+  useEffect(() => {
+    if (role === "Supreme") {
+      axios
+        .get("/daily-updates/all", {
+          params: {
+            adminId:
+              selectedAdminForDailyUpdates.value === "all"
+                ? ""
+                : selectedAdminForDailyUpdates.value,
+            startDate: dateRange.startDate,
+            endDate: dateRange.endDate,
+          },
+        })
+        .then((res) => {
+          setAllDailyUpdates(res.data || []);
+        })
+        .catch((err) => console.error("Failed to fetch daily updates", err));
+    }
+  }, [role, selectedAdminForDailyUpdates, dateRange]);
+
+  const handleTaskCreated = (newTask) => {
+    if (role === "Supreme") {
+      setTasks((prevTasks) => [newTask, ...prevTasks]);
+    } else {
+      setCreatedTasks((prevTasks) => [newTask, ...prevTasks]);
+    }
+  };
+
+  const handleTaskUpdated = (updatedTask) => {
+    setTasks((prevTasks) =>
+      prevTasks.map((task) =>
+        task._id === updatedTask._id ? updatedTask : task
+      )
+    );
+    setCreatedTasks((prevTasks) =>
+      prevTasks.map((task) =>
+        task._id === updatedTask._id ? updatedTask : task
+      )
+    );
+    if (isDetailsModalOpen) {
+      setSelectedTask(updatedTask);
+    }
+  };
+
+  const handleUpdateCreated = (newUpdate) => {
+    setDailyUpdates((prevUpdates) => [newUpdate, ...prevUpdates]);
+  };
+
+  const handleUpdateEdited = (editedUpdate) => {
+    setDailyUpdates((prevUpdates) =>
+      prevUpdates.map((update) =>
+        update._id === editedUpdate._id ? editedUpdate : update
+      )
+    );
+  };
+
+  const openEditUpdateModal = (update) => {
+    setEditingUpdate(update);
+    setIsCreateUpdateModalOpen(true);
+  };
+
+  const handleStatusChange = async (taskId, newStatus) => {
+    try {
+      setTasks(
+        tasks.map((task) =>
+          task._id === taskId ? { ...task, status: newStatus } : task
+        )
+      );
+      await axios.put(`/tasks/${taskId}/status`, { status: newStatus });
+    } catch (err) {
+      console.error("Failed to update task status", err);
+    }
+  };
+
+  const handleDeleteTask = (task) => {
+    setTaskToDelete(task);
+    setIsDeleteModalOpen(true);
+  };
+
+  const confirmDeleteTask = async () => {
+    if (taskToDelete) {
+      try {
+        await axios.delete(`/tasks/${taskToDelete._id}`);
+        setTasks(tasks.filter((task) => task._id !== taskToDelete._id));
+        setCreatedTasks(createdTasks.filter((task) => task._id !== taskToDelete._id)); // Remove from createdTasks if applicable
+        setIsDeleteModalOpen(false);
+        setTaskToDelete(null);
+      } catch (err) {
+        console.error("Failed to delete task", err);
+        alert("Could not delete task.");
+      }
+    }
+  };
+
+  const filteredTasks = useMemo(() => {
+    // For Supreme: tasks is all tasks assigned by them.
+    // For Manager Assign Tab: createdTasks.
+    const sourceTasks = role === "Supreme" ? tasks : createdTasks;
+
+    return sourceTasks.filter((task) => {
+      const searchMatch =
+        task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        task.description.toLowerCase().includes(searchQuery.toLowerCase());
+
+      const adminMatch =
+        !selectedAdmin ||
+        selectedAdmin.value === "all" ||
+        String(task.assignedTo?._id) === String(selectedAdmin.value);
+
+      return searchMatch && adminMatch;
+    });
+  }, [tasks, createdTasks, searchQuery, selectedAdmin, role]);
+
+  const openRequestModal = async (task) => {
+    if (!task) return;
+    activeModalTaskRef.current = task._id;
+    setIsDetailsModalOpen(false);
+    setCurrentRequestTask(task);
+    if (setSelectedTask) setSelectedTask(task);
+    setIsRequestModalOpen(true);
+    window.dispatchEvent(
+      new CustomEvent("taskRequestsRead", { detail: { taskId: task._id } })
+    );
+    try {
+      let res;
+      try {
+        res = await axios.post(`/tasks/${task._id}/notifications/read`);
+      } catch {
+        res = await axios.put(`/tasks/${task._id}/requests/mark-read`);
+      }
+      if (activeModalTaskRef.current !== task._id) return;
+      const updatedTask = res.data?.task || res.data;
+      if (updatedTask?._id) {
+        setTasks((prevTasks) =>
+          prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
+        );
+        setCreatedTasks((prevTasks) =>
+          prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
+        );
+        setCurrentRequestTask(updatedTask);
+        if (setSelectedTask) setSelectedTask(updatedTask);
+      }
+    } catch (err) {
+      console.error("Failed to mark requests as read", err);
+    }
+  };
+
+  const openDetailsModal = async (task) => {
+    if (!task) return;
+    activeModalTaskRef.current = task._id;
+    setIsRequestModalOpen(false);
+    if (setSelectedTask) setSelectedTask(task);
+    setIsDetailsModalOpen(true);
+    window.dispatchEvent(
+      new CustomEvent("taskRequestsRead", { detail: { taskId: task._id } })
+    );
+    try {
+      let res;
+      try {
+        res = await axios.post(`/tasks/${task._id}/notifications/read`);
+      } catch {
+        res = await axios.put(`/tasks/${task._id}/requests/mark-read`);
+      }
+      if (activeModalTaskRef.current !== task._id) return;
+      const updatedTask = res.data?.task || res.data;
+      if (updatedTask?._id) {
+        setTasks((prevTasks) =>
+          prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
+        );
+        setCreatedTasks((prevTasks) =>
+          prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
+        );
+        if (setSelectedTask) setSelectedTask(updatedTask);
+      }
+    } catch (err) {
+      console.error("Failed to mark requests as read", err);
+    }
+  };
+
+  const handleExport = () => {
+    const dataToExport = allDailyUpdates.map((update) => ({
+      Date: formatDate(update.date),
+      Name: update.adminId.name,
+      "Assigned By": update.assignedBy,
+      "Task Details": update.taskDetails,
+      Comments: update.comments,
+    }));
+
+    const ws = utils.json_to_sheet(dataToExport);
+    const wb = utils.book_new();
+    utils.book_append_sheet(wb, ws, "Daily Task Updates");
+    writeFile(wb, "daily_task_updates.xlsx");
+  };
+
+
+
+  // --- SUPREME OR MANAGER "ASSIGN TASK" VIEW ---
+  // Reusable component for the Assign Task table
+  const AssignTaskView = () => (
+    <div>
+      <button
+        onClick={() => setIsCreateModalOpen(true)}
+        className="w-full md:w-auto flex items-center justify-center gap-2 bg-indigo-600 text-white px-5 py-2.5 rounded-lg shadow-md hover:bg-indigo-700 transition mb-6"
+      >
+        <Plus size={20} />
+        <span>Create New Task</span>
+      </button>
+      {/* Filters */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 p-4 bg-slate-50 rounded-lg border">
+        <div className="relative">
+          <Search
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            size={20}
+          />
+          <input
+            id="task-search-input"
+            name="searchQuery"
+            type="text"
+            placeholder="Search by title or description..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-300"
+          />
+        </div>
+        <div>
+          <SearchableDropdown
+            options={role === "Supreme" ? admins : subordinates.map(s => ({ value: s._id, label: s.name }))}
+            value={selectedAdmin}
+            onChange={setSelectedAdmin}
+            placeholder="Filter by staff member..."
+          />
+        </div>
+      </div>
+
+      {/* Task Table */}
+      <div className="overflow-x-auto rounded-lg border border-slate-200">
+        <table className="w-full text-sm">
+          <thead className="bg-slate-100 text-slate-600">
+            <tr>
+              <th className="p-3 text-left font-semibold">Task Title</th>
+              <th className="p-3 text-left font-semibold">Assigned To</th>
+              <th className="p-3 text-left font-semibold">Created At</th>
+              <th className="p-3 text-left font-semibold">Due Date</th>
+              <th className="p-3 text-center font-semibold">Priority</th>
+              <th className="p-3 text-center font-semibold">Status</th>
+              <th className="p-3 text-center font-semibold">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              Array.from({ length: 4 }).map((_, i) => (
+                <tr key={i} className="border-t border-slate-100 animate-pulse">
+                  <td className="p-3"><div className="h-4 bg-slate-200 rounded w-32"></div></td>
+                  <td className="p-3"><div className="h-4 bg-slate-200 rounded w-24"></div></td>
+                  <td className="p-3"><div className="h-4 bg-slate-200 rounded w-20"></div></td>
+                  <td className="p-3"><div className="h-4 bg-slate-200 rounded w-20"></div></td>
+                  <td className="p-3 text-center"><div className="h-5 bg-slate-200 rounded w-16 mx-auto"></div></td>
+                  <td className="p-3 text-center"><div className="h-5 bg-slate-200 rounded w-16 mx-auto"></div></td>
+                  <td className="p-3 text-center"><div className="h-6 bg-slate-200 rounded w-16 mx-auto"></div></td>
+                </tr>
+              ))
+            ) : (
+              filteredTasks.map((task) => {
+              const unreadRequests = task.requests.filter(
+                (req) => !req.read
+              ).length;
+              return (
+                <tr
+                  key={task._id}
+                  className="border-t border-slate-100 hover:bg-slate-50"
+                >
+                  <td className="p-3 font-medium text-slate-800">
+                    {task.title}
+                  </td>
+                  <td className="p-3 text-slate-600">
+                    {task.assignedTo?.name || "N/A"}
+                  </td>
+                  <td className="p-3 text-slate-600">
+                    {formatDate(task.createdAt)}
+                  </td>
+                  <td className="p-3 text-slate-600">
+                    {formatDate(task.dueDate)}
+                  </td>
+                  <td className="p-3 text-center">
+                    <span
+                      className={`px-3 py-1 text-xs font-semibold rounded-full ${
+                        priorityColors[task.priority]
+                      }`}
+                    >
+                      {task.priority}
+                    </span>
+                  </td>
+                  <td className="p-3 text-center">
+                    <span
+                      className={`px-3 py-1 text-xs font-semibold rounded-full ${
+                        statusColors[task.status]
+                      }`}
+                    >
+                      {task.status}
+                    </span>
+                  </td>
+                  <td className="p-3 text-center">
+                    <div className="flex justify-center items-center gap-2">
+                      <button
+                        onClick={() => openDetailsModal(task)}
+                        className="relative text-blue-500 hover:text-blue-700 p-1"
+                      >
+                        <Eye size={18} />
+                        {unreadRequests > 0 && (
+                          <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-xs text-white">
+                            {unreadRequests}
+                          </span>
+                        )}
+                      </button>
+                      {role === "Supreme" && (
+                        <button
+                          onClick={() => handleDeleteTask(task)}
+                          className="text-red-500 hover:text-red-700 p-1"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            }))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  // --- RENDER LOGIC ---
+  if (role === "Supreme") {
+    // SUPREME ADMIN VIEW
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+        <CreateTaskModal
+          isOpen={isCreateModalOpen}
+          onClose={() => setIsCreateModalOpen(false)}
+          onTaskCreated={handleTaskCreated}
+          loggedInAdminName={admin.name}
+          admin={admin}
+        />
+        <TaskDetailsModal
+          isOpen={isDetailsModalOpen}
+          onClose={() => {
+            activeModalTaskRef.current = null;
+            setIsDetailsModalOpen(false);
+            if (setSelectedTask) setSelectedTask(null);
+          }}
+          task={selectedTask}
+          admin={admin}
+          onTaskUpdated={handleTaskUpdated}
+        />
+        <DeleteTaskModal
+          isOpen={isDeleteModalOpen}
+          onClose={() => setIsDeleteModalOpen(false)}
+          onConfirm={confirmDeleteTask}
+          taskTitle={taskToDelete?.title}
+        />
+
+        <header className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
+          <h1 className="text-3xl font-bold text-slate-800">Task Management</h1>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setActiveTab("assignTasks")}
+              className={`px-4 py-2 rounded-lg ${
+                activeTab === "assignTasks"
+                  ? "bg-indigo-600 text-white"
+                  : "bg-slate-200 text-slate-800"
+              }`}
+            >
+              Assign Tasks
+            </button>
+            <button
+              onClick={() => setActiveTab("dailyUpdates")}
+              className={`px-4 py-2 rounded-lg ${
+                activeTab === "dailyUpdates"
+                  ? "bg-indigo-600 text-white"
+                  : "bg-slate-200 text-slate-800"
+              }`}
+            >
+              Daily Updates
+            </button>
+          </div>
+        </header>
+        {activeTab === "assignTasks" && <AssignTaskView />}
+        {activeTab === "dailyUpdates" && (
+          <div>
+            <div className="bg-white rounded-2xl p-5 shadow-sm border mb-6">
+              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-xl font-bold text-slate-800">
+                    Daily Updates Report
+                  </h3>
+                  <p className="text-sm text-slate-500 mt-1">
+                    Review daily updates from staff members.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto ml-auto">
+                  <div className="w-full sm:w-60">
+                    <Select
+                      value={selectedAdminForDailyUpdates}
+                      onChange={setSelectedAdminForDailyUpdates}
+                      options={admins}
+                      isSearchable={true}
+                      placeholder="Select Staff"
+                      className="react-select-container"
+                      classNamePrefix="react-select"
+                    />
+                  </div>
+                  <div className="flex items-center bg-white px-3 py-2 rounded-lg border w-full sm:w-auto">
+                    <Calendar className="w-4 h-4 text-slate-400" />
+                    <input
+                      type="date"
+                      value={dateRange.startDate}
+                      onChange={(e) =>
+                        setDateRange({ ...dateRange, startDate: e.target.value })
+                      }
+                      className="bg-transparent outline-none ml-2 text-sm w-full"
+                    />
+                  </div>
+                  <div className="flex items-center bg-white px-3 py-2 rounded-lg border w-full sm:w-auto">
+                    <Calendar className="w-4 h-4 text-slate-400" />
+                    <input
+                      type="date"
+                      value={dateRange.endDate}
+                      onChange={(e) =>
+                        setDateRange({ ...dateRange, endDate: e.target.value })
+                      }
+                      className="bg-transparent outline-none ml-2 text-sm w-full"
+                    />
+                  </div>
+                  <button
+                    onClick={handleExport}
+                    className="px-4 py-3 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-all"
+                  >
+                    <FileDown className="w-4 h-4" />
+                    <span>Export</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-100 text-slate-600">
+                  <tr>
+                    <th className="p-3 text-left font-semibold">Date</th>
+                    <th className="p-3 text-left font-semibold">Name</th>
+                    <th className="p-3 text-left font-semibold">
+                      Assigned By
+                    </th>
+                    <th className="p-3 text-left font-semibold">
+                      Task Details
+                    </th>
+                    <th className="p-3 text-left font-semibold">Comments</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {allDailyUpdates.map((update) => (
+                    <tr
+                      key={update._id}
+                      className="border-t border-slate-100 hover:bg-slate-50"
+                    >
+                      <td className="p-3 text-slate-600">
+                        {formatDate(update.date)}
+                      </td>
+                      <td className="p-3 font-medium text-slate-800">
+                        {update.adminId.name}
+                      </td>
+                      <td className="p-3 text-slate-600">
+                        {update.assignedBy}
+                      </td>
+                      <td className="p-3 text-slate-600">
+                        {update.taskDetails}
+                      </td>
+                      <td className="p-3 text-slate-600">{update.comments}</td>
+                    </tr>
+                  ))}
+                  {allDailyUpdates.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan="5"
+                        className="p-8 text-center text-slate-500"
+                      >
+                        No records for this selection.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </motion.div>
+    );
+  } else {
+    // NORMAL ADMIN VIEW (Manager or Employee)
+    const pendingTasks = tasks.filter(
+      (task) => task.status === "Pending"
+    ).length;
+    const inProgressTasks = tasks.filter(
+      (task) => task.status === "In Progress"
+    ).length;
+    const completedTasks = tasks.filter(
+      (task) => task.status === "Completed"
+    ).length;
+
+    return (
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+        <CreateDailyUpdateModal
+          isOpen={isCreateUpdateModalOpen}
+          onClose={() => {
+            setIsCreateUpdateModalOpen(false);
+            setEditingUpdate(null);
+          }}
+          onUpdateCreated={handleUpdateCreated}
+          onUpdateEdited={handleUpdateEdited}
+          admin={admin}
+          existingUpdate={editingUpdate}
+        />
+        {/* Modals for Manager Actions */}
+        <CreateTaskModal
+          isOpen={isCreateModalOpen}
+          onClose={() => setIsCreateModalOpen(false)}
+          onTaskCreated={handleTaskCreated}
+          loggedInAdminName={admin.name}
+          admin={admin}
+        />
+        <TaskDetailsModal
+          isOpen={isDetailsModalOpen}
+          onClose={() => {
+            setIsDetailsModalOpen(false);
+            setSelectedTask(null);
+          }}
+          task={selectedTask}
+          admin={admin}
+          onTaskUpdated={handleTaskUpdated}
+        />
+        
+        <header className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
+          <h1 className="text-3xl font-bold text-slate-800">My Tasks</h1>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setActiveTab("assignedTasks")}
+              className={`px-4 py-2 rounded-lg ${
+                activeTab === "assignedTasks"
+                  ? "bg-indigo-600 text-white"
+                  : "bg-slate-200 text-slate-800"
+              }`}
+            >
+              Assigned Tasks
+            </button>
+            {isManager && (
+              <button
+                onClick={() => setActiveTab("assignTasks")}
+                className={`px-4 py-2 rounded-lg ${
+                  activeTab === "assignTasks"
+                    ? "bg-indigo-600 text-white"
+                    : "bg-slate-200 text-slate-800"
+                }`}
+              >
+                Assign Tasks
+              </button>
+            )}
+            <button
+              onClick={() => setActiveTab("dailyUpdates")}
+              className={`px-4 py-2 rounded-lg ${
+                activeTab === "dailyUpdates"
+                  ? "bg-indigo-600 text-white"
+                  : "bg-slate-200 text-slate-800"
+              }`}
+            >
+              Daily Updates
+            </button>
+          </div>
+        </header>
+
+        {activeTab === "assignTasks" && isManager && <AssignTaskView />}
+
+        {activeTab === "assignedTasks" && (
+          <div>
+            {/* Progress Section */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+              <div
+                onClick={() =>
+                  setAssignedStatusFilter(
+                    assignedStatusFilter === "Pending" ? "All" : "Pending"
+                  )
+                }
+                className={`bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 rounded-lg shadow cursor-pointer transition-all hover:scale-[1.01] ${
+                  assignedStatusFilter === "Pending" ? "ring-2 ring-yellow-500 shadow-md" : ""
+                }`}
+              >
+                <div className="flex items-center">
+                  <div className="p-2 bg-yellow-500 rounded-full text-white mr-4">
+                    <svg
+                      className="w-6 h-6"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                      ></path>
+                    </svg>
+                  </div>
+                  <div>
+                    <div className="text-sm font-medium text-yellow-600">
+                      Pending
+                    </div>
+                    <div className="text-lg font-semibold">{pendingTasks}</div>
+                  </div>
+                </div>
+              </div>
+              <div
+                onClick={() =>
+                  setAssignedStatusFilter(
+                    assignedStatusFilter === "In Progress" ? "All" : "In Progress"
+                  )
+                }
+                className={`bg-blue-100 border-l-4 border-blue-500 text-blue-700 p-4 rounded-lg shadow cursor-pointer transition-all hover:scale-[1.01] ${
+                  assignedStatusFilter === "In Progress" ? "ring-2 ring-blue-500 shadow-md" : ""
+                }`}
+              >
+                <div className="flex items-center">
+                  <div className="p-2 bg-blue-500 rounded-full text-white mr-4">
+                    <svg
+                      className="w-6 h-6"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M4 4v5h5"
+                      ></path>
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M20 12A8 8 0 0112 20a8 8 0 01-8-8"
+                      ></path>
+                    </svg>
+                  </div>
+                  <div>
+                    <div className="text-sm font-medium text-blue-600">
+                      In Progress
+                    </div>
+                    <div className="text-lg font-semibold">
+                      {inProgressTasks}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div
+                onClick={() =>
+                  setAssignedStatusFilter(
+                    assignedStatusFilter === "Completed" ? "All" : "Completed"
+                  )
+                }
+                className={`bg-green-100 border-l-4 border-green-500 text-green-700 p-4 rounded-lg shadow cursor-pointer transition-all hover:scale-[1.01] ${
+                  assignedStatusFilter === "Completed" ? "ring-2 ring-green-500 shadow-md" : ""
+                }`}
+              >
+                <div className="flex items-center">
+                  <div className="p-2 bg-green-500 rounded-full text-white mr-4">
+                    <svg
+                      className="w-6 h-6"
+                      fill="none"
+                      stroke="currentColor"
+                      viewBox="0 0 24 24"
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M5 13l4 4L19 7"
+                      ></path>
+                    </svg>
+                  </div>
+                  <div>
+                    <div className="text-sm font-medium text-green-600">
+                      Completed
+                    </div>
+                    <div className="text-lg font-semibold">
+                      {completedTasks}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Status Filter Bar */}
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+              <div className="flex items-center gap-3 w-full sm:w-auto">
+                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                  <Filter size={14} className="text-indigo-600" /> Filter Status:
+                </span>
+                <select
+                  id="task-status-filter"
+                  name="assignedStatusFilter"
+                  value={assignedStatusFilter}
+                  onChange={(e) => setAssignedStatusFilter(e.target.value)}
+                  className="h-10 px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none font-semibold text-slate-700 shadow-xs cursor-pointer"
+                >
+                  <option value="All">All Statuses ({tasks.length})</option>
+                  <option value="Pending">Pending ({pendingTasks})</option>
+                  <option value="In Progress">In Progress ({inProgressTasks})</option>
+                  <option value="Completed">Completed ({completedTasks})</option>
+                </select>
+              </div>
+
+              {assignedStatusFilter !== "All" && (
+                <button
+                  onClick={() => setAssignedStatusFilter("All")}
+                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg border border-indigo-200/80 transition-colors"
+                >
+                  Clear Filter (Show All {tasks.length} Tasks)
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {displayAssignedTasks.map((task) => (
+                <div
+                  key={task._id}
+                  className="bg-white rounded-xl shadow-md hover:shadow-lg border border-slate-200/80 flex flex-col justify-between transition-all duration-200"
+                >
+                  <div className="p-5">
+                    <div className="flex justify-between items-start mb-2">
+                      <h2 className="font-bold text-lg text-slate-800 pr-4">
+                        {task.title}
+                      </h2>
+                      <span
+                        className={`px-3 py-1 text-xs font-semibold rounded-full ${
+                          priorityColors[task.priority]
+                        }`}
+                      >
+                        {task.priority}
+                      </span>
+                    </div>
+                    <p className="text-sm text-slate-600 mb-4 line-clamp-3">
+                      {task.description}
+                    </p>
+
+                    <div className="space-y-2 text-sm text-slate-500">
+                      <div className="flex items-center gap-2">
+                        <User size={14} />
+                        <span>
+                          Assigned by:{" "}
+                          <span className="font-semibold text-slate-700">
+                            {task.assignedBy?.name || "N/A"}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Calendar size={14} />
+                        <span>
+                          Created At:{" "}
+                          <span className="font-semibold text-slate-700">
+                            {formatDate(task.createdAt)}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Calendar size={14} />
+                        <span>
+                          Due Date:{" "}
+                          <span className="font-semibold text-slate-700">
+                            {formatDate(task.dueDate)}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-50/70 p-4 border-t border-slate-200 mt-4 flex justify-between items-center">
+                    <span
+                      className={`px-3 py-1 text-sm font-semibold rounded-full ${
+                        statusColors[task.status]
+                      }`}
+                    >
+                      {task.status}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={task.status}
+                        onChange={(e) =>
+                          handleStatusChange(task._id, e.target.value)
+                        }
+                        className="p-1 border-slate-300 rounded-md text-sm focus:ring-2 focus:ring-indigo-300 bg-white"
+                      >
+                        <option>Pending</option>
+                        <option>In Progress</option>
+                        <option>Completed</option>
+                      </select>
+                      <button
+                        onClick={() => openRequestModal(task)}
+                        className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-md text-sm hover:bg-slate-100 transition"
+                      >
+                        Make Request
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {tasks.length > 0 && displayAssignedTasks.length === 0 && (
+              <div className="text-center flex flex-col justify-center items-center py-12 bg-slate-50 rounded-xl border border-slate-200/80">
+                <h3 className="text-base font-semibold text-slate-700">
+                  No tasks found with status "{assignedStatusFilter}"
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 mb-3">
+                  Try changing your status filter selection.
+                </p>
+                <button
+                  onClick={() => setAssignedStatusFilter("All")}
+                  className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700 transition"
+                >
+                  Show All Tasks ({tasks.length})
+                </button>
+              </div>
+            )}
+
+            {tasks.length === 0 && (
+              <div className="text-center flex flex-col justify-center items-center py-16 bg-slate-50 rounded-lg">
+                <DotLottieReact
+                  className="h-100 w-75 md:w-100"
+                  src={boo}
+                  loop
+                  autoplay
+                />
+                <h3 className="text-lg font-semibold text-slate-700">
+                  No tasks assigned!
+                </h3>
+                <p className="text-slate-500 mt-1">You're all caught up.</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "dailyUpdates" && (
+          <div>
+            <div className="flex justify-end mb-4">
+              <button
+                onClick={() => setIsCreateUpdateModalOpen(true)}
+                className="flex items-center justify-center gap-2 bg-indigo-600 text-white px-5 py-2.5 rounded-lg shadow-md hover:bg-indigo-700 transition"
+              >
+                <Plus size={20} />
+                <span>Update Sheet</span>
+              </button>
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-800 text-white">
+                  <tr>
+                    <th className="p-3 text-left font-semibold">Date</th>
+                    <th className="p-3 text-left font-semibold">
+                      Assigned By
+                    </th>
+                    <th className="p-3 text-left font-semibold">
+                      Task Details
+                    </th>
+                    <th className="p-3 text-left font-semibold">Comments</th>
+                    <th className="p-3 text-left font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dailyUpdates.map((update) => (
+                    <tr
+                      key={update._id}
+                      className="border-t border-slate-100 hover:bg-slate-50"
+                    >
+                      <td className="p-3 text-slate-600">
+                        {formatDate(update.date)}
+                      </td>
+                      <td className="p-3 text-slate-600">
+                        {update.assignedBy}
+                      </td>
+                      <td className="p-3 font-medium text-slate-800">
+                        {update.taskDetails}
+                      </td>
+                      <td className="p-3 text-slate-600">{update.comments}</td>
+                      <td className="p-3">
+                        <button
+                          onClick={() => openEditUpdateModal(update)}
+                          className="text-slate-500 hover:text-indigo-600"
+                        >
+                          <Pencil size={18} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {dailyUpdates.length === 0 && (
+                <div className="text-center py-16 bg-slate-50 rounded-lg">
+                  <h3 className="text-lg font-semibold text-slate-700">
+                    No daily updates yet.
+                  </h3>
+                  <p className="text-slate-500 mt-1">
+                    Click "Update Sheet" to add your first update.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <RequestModal
+          isOpen={isRequestModalOpen}
+          onClose={() => {
+            activeModalTaskRef.current = null;
+            setIsRequestModalOpen(false);
+            setCurrentRequestTask(null);
+            if (setSelectedTask) setSelectedTask(null);
+          }}
+          task={currentRequestTask || selectedTask}
+          admin={admin}
+          onTaskUpdated={handleTaskUpdated}
+        />
+      </motion.div>
+    );
+  }
+};
+
+export default TasksSection;

@@ -1,0 +1,189 @@
+import axios from "axios";
+import { utils, writeFile } from "xlsx";
+import { calculateSummary } from "./calculateSummary";
+import { isTimeBefore } from "./dateHelpers";
+
+// -------- FETCH FULL MONTH DATA --------
+async function fetchFullMonth({ month, selected }) {
+  const params = new URLSearchParams({ month });
+  if (selected && selected !== "all") params.append("adminId", selected);
+
+  const res = await axios.get(`/attendance/export-full?${params.toString()}`);
+  return res.data?.logs || [];
+}
+
+export default async function exportFullExcel({
+  month,
+  staffList,
+  selected,
+  selectedOption,
+}) {
+  const logs = await fetchFullMonth({ month, selected });
+
+  if (!logs || logs.length === 0) {
+    alert("No attendance logs found");
+    return;
+  }
+
+  const getRole = (id) => {
+    const s = staffList.find((x) => x._id === id);
+    return s?.role || "Admin";
+  };
+
+  // SUMMARY
+  const summaryMap = {};
+
+  logs.forEach((day) => {
+    const sid = day.adminId?._id;
+    if (!sid) return;
+
+    if (!summaryMap[sid]) {
+      summaryMap[sid] = {
+        name: day.adminId.name,
+        role: getRole(sid),
+        totalDays: 0,
+        present: 0,
+        leave: 0,
+        late: 0,
+        early: 0,
+        absent: 0,
+        logoutMissed: 0,
+        totalHours: 0,
+      };
+    }
+
+    summaryMap[sid].totalDays++;
+    const sum = calculateSummary(day);
+
+    const inLogs = day.logs.filter((l) => l.type === "IN").sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    const outLogs = day.logs.filter((l) => l.type === "OUT").sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+
+    if (sum.status === 'Leave') {
+        summaryMap[sid].leave++;
+    } else if (sum.status === 'Absent') {
+        summaryMap[sid].absent++;
+    } else { // Present
+        summaryMap[sid].present++;
+
+        const firstInTimestamp = inLogs.length > 0 ? new Date(inLogs[0].timestamp) : null;
+        const lastOutTimestamp = outLogs.length > 0 ? new Date(outLogs[outLogs.length - 1].timestamp) : null;
+
+        if (firstInTimestamp) {
+            if (!isTimeBefore(firstInTimestamp, 10, 5)) {
+                summaryMap[sid].late++;
+            }
+        }
+
+        if (lastOutTimestamp) {
+            if (isTimeBefore(lastOutTimestamp, 18, 55)) {
+                summaryMap[sid].early++;
+            }
+        }
+
+        if (inLogs.length > 0 && outLogs.length === 0) {
+            summaryMap[sid].logoutMissed++;
+        }
+    }
+
+    summaryMap[sid].totalHours += sum.totalHours;
+  });
+
+  const sheet1 = utils.json_to_sheet(
+    Object.values(summaryMap).map((s) => ({
+      Name: s.name,
+      Role: s.role,
+      "Total Days": s.totalDays,
+      Present: s.present,
+      Leave: s.leave,
+      Late: s.late,
+      Early: s.early,
+      Absent: s.absent,
+      "Logout Missed": s.logoutMissed,
+      "Total Hours": s.totalHours.toFixed(2),
+    })),
+  );
+
+  // INDIVIDUAL BLOCKS
+  const sheet2Rows = [];
+  for (const sid of Object.keys(summaryMap)) {
+    const s = summaryMap[sid];
+
+    sheet2Rows.push(
+      { A: `Employee: ${s.name}` },
+      { A: `Role: ${s.role}` },
+      { A: `Month: ${month}` },
+      { A: `Working Days: ${s.totalDays}` },
+      { A: `Present: ${s.present}` },
+      { A: `Leave: ${s.leave}` },
+      { A: `Late Login: ${s.late}` },
+      { A: `Early Logout: ${s.early}` },
+      { A: `Absent: ${s.absent}` },
+      { A: `Logout Missed: ${s.logoutMissed}` },
+      { A: `Total Hours: ${s.totalHours.toFixed(2)}` },
+      {},
+      {},
+    );
+  }
+  const sheet2 = utils.json_to_sheet(sheet2Rows, { skipHeader: true });
+
+  // RAW LOGS
+  const sheet3 = utils.json_to_sheet(
+    logs.map((day) => {
+      const sum = calculateSummary(day);
+
+      const inLogs = day.logs.filter((l) => l.type === "IN").sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      const outLogs = day.logs.filter((l) => l.type === "OUT").sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+
+      const firstInTimestamp = inLogs.length > 0 ? new Date(inLogs[0].timestamp) : null;
+      const lastOutTimestamp = outLogs.length > 0 ? new Date(outLogs[outLogs.length - 1].timestamp) : null;
+
+      let isLate = false;
+      let isEarly = false;
+
+      if (firstInTimestamp) {
+        if (!isTimeBefore(firstInTimestamp, 10, 5)) {
+            isLate = true;
+        }
+      }
+
+      if (lastOutTimestamp) {
+        if (isTimeBefore(lastOutTimestamp, 18, 55)) {
+            isEarly = true;
+        }
+      }
+
+      const lateInReason = isLate ? (inLogs[0].reason || '--') : '--';
+      const earlyOutReason = isEarly ? (outLogs[outLogs.length - 1].reason || '--') : '--';
+      return {
+        Name: day.adminId?.name || "Unknown",
+        Role: getRole(day.adminId?._id),
+        Date: day.date,
+        Status: sum.status,
+        IN:
+          sum.clockIn ?
+            sum.clockIn.toLocaleTimeString("en-IN", {
+              timeZone: "Asia/Kolkata",
+            })
+          : "—",
+        OUT:
+          sum.clockOut ?
+            sum.clockOut.toLocaleTimeString("en-IN", {
+              timeZone: "Asia/Kolkata",
+            })
+          : "—",
+        "Total Hours": sum.totalHours.toFixed(2),
+        "Late In Reason": lateInReason,
+        "Early Out Reason": earlyOutReason,
+      };
+    }),
+  );
+
+  // BUILD WB
+  const wb = utils.book_new();
+  utils.book_append_sheet(wb, sheet1, "HR-Summary");
+  utils.book_append_sheet(wb, sheet2, "Individuals");
+  utils.book_append_sheet(wb, sheet3, "Raw-Logs");
+
+  const fileName = `Attendance-Report-${selected === "all" ? "All" : selectedOption?.label}-${month}.xlsx`;
+  writeFile(wb, fileName);
+}
