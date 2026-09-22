@@ -25,8 +25,21 @@ export default async function exportFullExcel({
     return;
   }
 
+  const getStaffName = (day) => {
+    if (!day) return "Staff Member";
+    if (day.name && day.name !== "Unknown") return day.name;
+    if (day.adminId?.name && day.adminId?.name !== "Unknown") return day.adminId.name;
+    const sid = typeof day.adminId === "string" ? day.adminId : day.adminId?._id || day.adminId?.id || day.admin_id;
+    if (sid && Array.isArray(staffList)) {
+      const s = staffList.find((x) => String(x._id) === String(sid) || String(x.id) === String(sid));
+      if (s?.name && s.name !== "Unknown") return s.name;
+      if (s?.email) return s.email;
+    }
+    return day.adminId?.email || "Staff Member";
+  };
+
   const getRole = (id) => {
-    const s = staffList.find((x) => x._id === id);
+    const s = staffList.find((x) => String(x._id) === String(id) || String(x.id) === String(id));
     return s?.role || "Admin";
   };
 
@@ -34,12 +47,12 @@ export default async function exportFullExcel({
   const summaryMap = {};
 
   logs.forEach((day) => {
-    const sid = day.adminId?._id;
+    const sid = typeof day.adminId === "string" ? day.adminId : day.adminId?._id || day.adminId?.id || day.admin_id || "unknown";
     if (!sid) return;
 
     if (!summaryMap[sid]) {
       summaryMap[sid] = {
-        name: day.adminId.name,
+        name: getStaffName(day),
         role: getRole(sid),
         totalDays: 0,
         present: 0,
@@ -154,9 +167,10 @@ export default async function exportFullExcel({
 
       const lateInReason = isLate ? (inLogs[0].reason || '--') : '--';
       const earlyOutReason = isEarly ? (outLogs[outLogs.length - 1].reason || '--') : '--';
+      const sid = typeof day.adminId === "string" ? day.adminId : day.adminId?._id || day.adminId?.id || day.admin_id;
       return {
-        Name: day.adminId?.name || "Unknown",
-        Role: getRole(day.adminId?._id),
+        Name: getStaffName(day),
+        Role: getRole(sid),
         Date: day.date,
         Status: sum.status,
         IN:

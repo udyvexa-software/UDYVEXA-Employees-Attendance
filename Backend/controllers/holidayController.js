@@ -1,101 +1,111 @@
-import { getHolidayModel } from '../models/Holiday.js';
-import { getAdminModels } from '../models/Admin.js';
-import { getNotificationModel } from '../models/Notification.js';
+import { supabase } from "../config/supabaseClient.js";
+import { createNotificationHelper } from "./notificationController.js";
 
-// @desc    Get all holidays
-// @route   GET /api/holidays
-// @access  Private
+const formatHoliday = (h) => {
+  if (!h) return null;
+  return {
+    _id: h.id,
+    id: h.id,
+    title: h.title,
+    date: h.date,
+    createdAt: h.created_at || h.createdAt,
+    updatedAt: h.updated_at || h.updatedAt,
+  };
+};
+
 export const getHolidays = async (req, res) => {
-  const Holiday = getHolidayModel();
   try {
-    const holidays = await Holiday.find({}).sort({ date: 1 });
-    res.status(200).json(holidays);
+    const { data: holidays, error } = await supabase
+      .from("holidays")
+      .select("*")
+      .order("date", { ascending: true });
+
+    if (error) throw error;
+    res.status(200).json((holidays || []).map(formatHoliday));
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    res.status(500).json({ message: "Server error", error: error.message });
   }
 };
 
-// @desc    Get all holidays in descending order
-// @route   GET /api/holidays/desc
-// @access  Private
 export const getHolidaysDesc = async (req, res) => {
-	const Holiday = getHolidayModel();
-	try {
-	  const holidays = await Holiday.find({}).sort({ createdAt: -1 });
-	  res.status(200).json(holidays);
-	} catch (error) {
-	  res.status(500).json({ message: 'Server error', error: error.message });
-	}
-  };
+  try {
+    const { data: holidays, error } = await supabase
+      .from("holidays")
+      .select("*")
+      .order("created_at", { ascending: false });
 
-// @desc    Create a holiday
-// @route   POST /api/holidays
-// @access  Private/Supreme
+    if (error) throw error;
+    res.status(200).json((holidays || []).map(formatHoliday));
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
 export const createHoliday = async (req, res) => {
-  const Holiday = getHolidayModel();
-  const { Admin } = getAdminModels();
-  const Notification = getNotificationModel();
-
-  if (req.admin.role !== 'Supreme') {
-    return res.status(403).json({ message: 'Forbidden: Supreme admin access required' });
+  if (req.admin?.role !== "Supreme") {
+    return res.status(403).json({ message: "Forbidden: Supreme admin access required" });
   }
 
   const { title, date } = req.body;
 
   if (!title || !date) {
-    return res.status(400).json({ message: 'Please provide title and date' });
+    return res.status(400).json({ message: "Please provide title and date" });
   }
 
   try {
-    const holiday = new Holiday({
-      title,
-      date,
-    });
+    const { data: created, error } = await supabase
+      .from("holidays")
+      .insert([
+        {
+          title: title.trim(),
+          date: new Date(date).toISOString(),
+        },
+      ])
+      .select()
+      .single();
 
-    const createdHoliday = await holiday.save();
+    if (error) {
+      return res.status(500).json({ message: "Error creating holiday", error: error.message });
+    }
 
-    // Create notifications for all admins
-    const admins = await Admin.find({});
-    const notificationPromises = admins.map(admin => {
-      if (admin._id.toString() !== req.admin._id.toString()) {
-        const notification = new Notification({
-          title: 'New Holiday Added',
+    // Broadcast notifications to all admins
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const { data: admins } = await supabase.from("admins").select("id");
+
+    for (const admin of admins || []) {
+      if (String(admin.id) !== String(currentUserId)) {
+        await createNotificationHelper({
+          title: "New Holiday Added",
           message: `A new holiday "${title}" has been added on ${new Date(date).toDateString()}.`,
-          type: 'holiday',
-          recipient: admin._id,
+          type: "holiday",
+          sender: currentUserId,
+          recipient: admin.id,
+          targetTab: "attendance",
         });
-        return notification.save();
       }
-      return null;
-    });
+    }
 
-    await Promise.all(notificationPromises);
-
-    res.status(201).json(createdHoliday);
+    res.status(201).json(formatHoliday(created));
   } catch (error) {
-    res.status(500).json({ message: 'Server error', error: error.message });
+    res.status(500).json({ message: "Server error", error: error.message });
   }
 };
 
-// @desc    Delete a holiday
-// @route   DELETE /api/holidays/:id
-// @access  Private/Supreme
 export const deleteHoliday = async (req, res) => {
-    const Holiday = getHolidayModel();
-    if (req.admin.role !== 'Supreme') {
-        return res.status(403).json({ message: 'Forbidden: Supreme admin access required' });
+  if (req.admin?.role !== "Supreme") {
+    return res.status(403).json({ message: "Forbidden: Supreme admin access required" });
+  }
+
+  try {
+    const { id } = req.params;
+    const { error } = await supabase.from("holidays").delete().eq("id", id);
+
+    if (error) {
+      return res.status(404).json({ message: "Holiday not found or delete failed" });
     }
 
-    try {
-        const holiday = await Holiday.findById(req.params.id);
-
-        if (holiday) {
-            await Holiday.findByIdAndDelete(req.params.id);
-            res.json({ message: 'Holiday removed' });
-        } else {
-            res.status(404).json({ message: 'Holiday not found' });
-        }
-    } catch (error) {
-        res.status(500).json({ message: 'Server error', error: error.message });
-    }
+    res.json({ message: "Holiday removed" });
+  } catch (error) {
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
 };

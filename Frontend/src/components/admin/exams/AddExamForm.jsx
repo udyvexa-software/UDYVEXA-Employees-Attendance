@@ -4,7 +4,7 @@ import { FilePlus, X } from "lucide-react";
 
 const AddExamForm = ({ newExam, setNewExam, createExam, creating }) => {
   const inputClass =
-    "w-full border rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-200";
+    "w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all bg-white text-slate-800";
 
   const APPLICABLE_TO_LIST = [
     "MPC / PCM",
@@ -15,7 +15,6 @@ const AddExamForm = ({ newExam, setNewExam, createExam, creating }) => {
     "HEBA",
     "CEBA",
     "MESEBA",
-    "HEBA",
     "HEG",
     "HES",
     "VOCATIONAL",
@@ -48,8 +47,9 @@ const AddExamForm = ({ newExam, setNewExam, createExam, creating }) => {
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 6 }}
+      className="w-full max-w-full"
     >
-      <div className="bg-white rounded-2xl p-6 shadow-sm border max-w-3xl mx-auto">
+      <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm border max-w-3xl mx-auto w-full">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="text-xs text-slate-500">
@@ -92,9 +92,9 @@ const AddExamForm = ({ newExam, setNewExam, createExam, creating }) => {
           <div className="md:col-span-2">
             <label className="text-xs text-slate-500">Applicable To</label>
             <div className="flex flex-wrap gap-2 mb-2">
-              {newExam.applicableTo?.map((option) => (
+              {newExam.applicableTo?.map((option, idx) => (
                 <div
-                  key={option}
+                  key={`${option}-${idx}`}
                   className="bg-indigo-100 text-indigo-700 text-sm font-medium px-2.5 py-0.5 rounded-full flex items-center"
                 >
                   {option}

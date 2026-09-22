@@ -1,14 +1,67 @@
-import { getAspireModels } from "../models/aspireModels.js";
-import mongoose from "mongoose";
+import { supabase } from "../config/supabaseClient.js";
+
+const formatTestRecord = (t) => {
+  if (!t) return null;
+  return {
+    _id: t.id,
+    id: t.id,
+    testId: t.test_id || t.testId,
+    title: t.title,
+    description: t.description || "",
+    applicableTo: t.applicable_to || t.applicableTo || [],
+    questionCount: t.question_count || t.questionCount || 30,
+    durationMinutes: t.duration_minutes || t.durationMinutes || 60,
+    createdAt: t.created_at || t.createdAt,
+  };
+};
+
+const formatQuestionRecord = (q) => {
+  if (!q) return null;
+  return {
+    _id: q.id,
+    id: q.id,
+    subject: q.subject,
+    text: q.text || "",
+    options: Array.isArray(q.options) ? q.options : [],
+    correctAnswer: q.correct_answer || q.correctAnswer || "",
+    createdAt: q.created_at || q.createdAt,
+    updatedAt: q.updated_at || q.updatedAt,
+  };
+};
+
+const formatResultRecord = (r) => {
+  if (!r) return null;
+  const userInfo = typeof r.user === "object" ? r.user : null;
+  return {
+    _id: r.id,
+    id: r.id,
+    testId: r.test_id || r.testId,
+    testTitle: r.test_title || r.testTitle || "",
+    userId: userInfo ? { _id: userInfo.id, id: userInfo.id, name: userInfo.name, email: userInfo.email } : r.user_id,
+    userName: r.user_name || r.userName || (userInfo ? userInfo.name : ""),
+    email: r.email || (userInfo ? userInfo.email : ""),
+    score: r.score || 0,
+    totalQuestions: r.total_questions || r.totalQuestions || 0,
+    submittedAt: r.submitted_at || r.submittedAt,
+    answers: r.answers || [],
+    meta: r.meta || {},
+    isNew: r.is_new ?? r.isNew ?? true,
+    createdAt: r.created_at || r.createdAt,
+  };
+};
 
 /**
  * Tests (exam metadata)
  */
 export const listTests = async (req, res) => {
   try {
-    const { Test } = getAspireModels();
-    const tests = await Test.find().sort({ createdAt: -1 }).lean();
-    return res.json({ data: tests });
+    const { data: tests, error } = await supabase
+      .from("tests")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+    return res.json({ data: (tests || []).map(formatTestRecord) });
   } catch (err) {
     console.error("listTests error:", err);
     return res.status(500).json({ message: "Server error" });
@@ -17,26 +70,37 @@ export const listTests = async (req, res) => {
 
 export const createTest = async (req, res) => {
   try {
-    const { Test } = getAspireModels();
-    const payload = req.body;
-    // minimal validation
+    const payload = req.body || {};
     if (!payload.testId || !payload.title || !payload.applicableTo || !payload.applicableTo.length) {
       return res.status(400).json({ message: "testId, title and a non-empty applicableTo are required" });
     }
-    const existing = await Test.findOne({ testId: payload.testId });
+
+    const { data: existing } = await supabase
+      .from("tests")
+      .select("id")
+      .eq("test_id", payload.testId)
+      .maybeSingle();
+
     if (existing)
       return res.status(400).json({ message: "testId already exists" });
 
-    const created = await Test.create({
-      testId: payload.testId,
-      title: payload.title,
-      description: payload.description || "",
-      applicableTo: payload.applicableTo,
-      questionCount: payload.questionCount || 30,
-      durationMinutes: payload.durationMinutes || 60,
-    });
+    const { data: created, error } = await supabase
+      .from("tests")
+      .insert([
+        {
+          test_id: payload.testId,
+          title: payload.title,
+          description: payload.description || "",
+          applicable_to: payload.applicableTo,
+          question_count: payload.questionCount || 30,
+          duration_minutes: payload.durationMinutes || 60,
+        },
+      ])
+      .select()
+      .single();
 
-    return res.status(201).json({ data: created });
+    if (error) throw error;
+    return res.status(201).json({ data: formatTestRecord(created) });
   } catch (err) {
     console.error("createTest error:", err);
     return res.status(500).json({ message: "Server error" });
@@ -46,12 +110,23 @@ export const createTest = async (req, res) => {
 export const updateTest = async (req, res) => {
   try {
     const id = req.params.id;
-    const { Test } = getAspireModels();
-    const updated = await Test.findByIdAndUpdate(id, req.body, {
-      new: true,
-    }).lean();
-    if (!updated) return res.status(404).json({ message: "Not found" });
-    return res.json({ data: updated });
+    const payload = req.body || {};
+
+    const { data: updated, error } = await supabase
+      .from("tests")
+      .update({
+        title: payload.title,
+        description: payload.description,
+        applicable_to: payload.applicableTo,
+        question_count: payload.questionCount,
+        duration_minutes: payload.durationMinutes,
+      })
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error || !updated) return res.status(404).json({ message: "Not found" });
+    return res.json({ data: formatTestRecord(updated) });
   } catch (err) {
     console.error("updateTest error:", err);
     return res.status(500).json({ message: "Server error" });
@@ -61,10 +136,15 @@ export const updateTest = async (req, res) => {
 export const deleteTest = async (req, res) => {
   try {
     const id = req.params.id;
-    const { Test } = getAspireModels();
-    const deleted = await Test.findByIdAndDelete(id);
-    if (!deleted) return res.status(404).json({ message: "Not found" });
-    return res.json({ message: "Deleted", data: deleted });
+    const { data: deleted, error } = await supabase
+      .from("tests")
+      .delete()
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error || !deleted) return res.status(404).json({ message: "Not found" });
+    return res.json({ message: "Deleted", data: formatTestRecord(deleted) });
   } catch (err) {
     console.error("deleteTest error:", err);
     return res.status(500).json({ message: "Server error" });
@@ -73,31 +153,26 @@ export const deleteTest = async (req, res) => {
 
 /**
  * Questions
- * - GET /questions?testId=...
- * - PUT /questions/:testId   (body: { questions: [...] })
- *
- * NOTE: This controller uses the per-question documents collection where
- * `subject === testId`. The old QuestionSet model is left intact for
- * compatibility, but the endpoints below operate on the Question model.
  */
 export const getQuestions = async (req, res) => {
   try {
     const { testId } = req.query;
     if (!testId) return res.status(400).json({ message: "testId required" });
 
-    const { Question } = getAspireModels();
+    const { data: docs, error } = await supabase
+      .from("questions")
+      .select("*")
+      .eq("subject", testId)
+      .order("created_at", { ascending: true });
 
-    // Find all per-question documents where subject == testId
-    const docs = await Question.find({ subject: testId })
-      .sort({ createdAt: 1 })
-      .lean();
+    if (error) throw error;
 
-    // Map to frontend-friendly shape
     const questions = (docs || []).map((d) => ({
       text: d.text || "",
       options: Array.isArray(d.options) ? d.options : [],
-      correctAnswer: d.correctAnswer || "",
-      _id: d._id, // include id in case frontend wants it
+      correctAnswer: d.correct_answer || d.correctAnswer || "",
+      _id: d.id,
+      id: d.id,
     }));
 
     return res.json({ data: questions });
@@ -115,9 +190,6 @@ export const putQuestions = async (req, res) => {
     if (!Array.isArray(qarr))
       return res.status(400).json({ message: "questions must be array" });
 
-    const { Question } = getAspireModels();
-
-    // sanitize incoming questions: ensure text/options/correctAnswer shape
     const sanitized = qarr
       .map((q) => ({
         subject: testId,
@@ -125,17 +197,17 @@ export const putQuestions = async (req, res) => {
         options: Array.isArray(q.options)
           ? q.options.map((o) => (o == null ? "" : String(o)))
           : [],
-        correctAnswer: q.correctAnswer || "",
+        correct_answer: q.correctAnswer || q.correct_answer || "",
       }))
-      .filter((q) => q.text); // ignore empty questions
+      .filter((q) => q.text);
 
-    // Delete existing per-question docs for this test
-    await Question.deleteMany({ subject: testId });
+    await supabase.from("questions").delete().eq("subject", testId);
 
-    // Insert new ones if any
     let created = [];
     if (sanitized.length) {
-      created = await Question.insertMany(sanitized);
+      const { data: inserted, error } = await supabase.from("questions").insert(sanitized).select();
+      if (error) throw error;
+      created = (inserted || []).map(formatQuestionRecord);
     }
 
     return res.status(201).json({ data: created });
@@ -147,82 +219,90 @@ export const putQuestions = async (req, res) => {
 
 /**
  * Results
- * - GET /results?search=&testId=&page=&pageSize=
- * - GET /results/:id
  */
 export const listResults = async (req, res) => {
   try {
-    const { Result, User } = getAspireModels();
     const { search = "", testId = "", page = 1, pageSize = 20 } = req.query;
     const p = Math.max(1, parseInt(page, 10) || 1);
     const ps = Math.max(1, parseInt(pageSize, 10) || 20);
 
-    const filter = {};
-    if (testId) filter.testId = testId;
-    if (search) {
-      const regex = new RegExp(search, "i");
-      
-      // Find matching users first
-      const users = await User.find({
-        $or: [{ name: regex }, { email: regex }],
-      }).select("_id");
-      const userIds = users.map((u) => u._id);
+    let query = supabase.from("results").select("*", { count: "exact" });
 
-      filter.$or = [
-        { userName: regex },
-        { email: regex },
-        { testTitle: regex },
-        { "meta.roll": regex },
-        { userId: { $in: userIds } },
-      ];
+    if (testId && testId.trim()) {
+      query = query.eq("test_id", testId.trim());
+    }
+    if (search && search.trim()) {
+      const term = search.trim();
+      query = query.or(`user_name.ilike.%${term}%,email.ilike.%${term}%,test_title.ilike.%${term}%`);
     }
 
-    const total = await Result.countDocuments(filter);
-    
-    // Count total unique students matching the filter
-    const studentCountAgg = await Result.aggregate([
-      { $match: filter },
-      {
-        $group: {
-          _id: { $ifNull: ["$userId", "$email"] },
+    let { data: items, count: total, error } = await query
+      .order("created_at", { ascending: false })
+      .range((p - 1) * ps, p * ps - 1);
+
+    if (error) {
+      console.warn("listResults order by created_at failed, attempting basic query:", error.message);
+      let fallbackQuery = supabase.from("results").select("*", { count: "exact" });
+      if (testId && testId.trim()) fallbackQuery = fallbackQuery.eq("test_id", testId.trim());
+      const fallback = await fallbackQuery.range((p - 1) * ps, p * ps - 1);
+      items = fallback.data || [];
+      total = fallback.count || 0;
+      error = fallback.error;
+    }
+
+    if (error) {
+      console.error("listResults database error:", error.message || error);
+      // Return empty items instead of throwing a 500 error
+      return res.json({
+        data: {
+          items: [],
+          total: 0,
+          totalStudents: 0,
+          page: p,
+          pageSize: ps,
         },
+      });
+    }
+
+    const formattedItems = (items || []).map(formatResultRecord);
+    const totalNum = total != null ? total : formattedItems.length;
+
+    return res.json({
+      data: {
+        items: formattedItems,
+        total: totalNum,
+        totalStudents: totalNum,
+        page: p,
+        pageSize: ps,
       },
-      { $count: "count" },
-    ]);
-    const totalStudents = studentCountAgg.length > 0 ? studentCountAgg[0].count : 0;
-
-    const items = await Result.find(filter)
-      .populate("userId", "name email") // populate small user info
-      .sort({ submittedAt: -1 })
-      .skip((p - 1) * ps)
-      .limit(ps)
-      .lean();
-
-    return res.json({ 
-      data: { 
-        items, 
-        total, 
-        totalStudents, 
-        page: p, 
-        pageSize: ps 
-      } 
     });
   } catch (err) {
     console.error("listResults error:", err);
-    return res.status(500).json({ message: "Server error" });
+    return res.json({
+      data: {
+        items: [],
+        total: 0,
+        totalStudents: 0,
+        page: 1,
+        pageSize: 20,
+      },
+    });
   }
 };
 
 export const getResult = async (req, res) => {
   try {
     const id = req.params.id;
-    const { Result } = getAspireModels();
     if (!id) return res.status(400).json({ message: "id required" });
-    const doc = await Result.findById(id)
-      .populate("userId", "name email")
-      .lean();
-    if (!doc) return res.status(404).json({ message: "Not found" });
-    return res.json({ data: doc });
+
+    const { data: doc, error } = await supabase
+      .from("results")
+      .select("*")
+      .eq("id", id)
+      .single();
+
+    if (error || !doc) return res.status(404).json({ message: "Not found" });
+    return res.json({ data: formatResultRecord(doc) });
   } catch (err) {
     console.error("getResult error:", err);
     return res.status(500).json({ message: "Server error" });
@@ -230,21 +310,21 @@ export const getResult = async (req, res) => {
 };
 
 /**
- * Users
- * - GET /users/:id
- * (this is a read endpoint only — adapt if your real users are stored elsewhere)
+ * Users (Students)
  */
 export const getUser = async (req, res) => {
   try {
     const id = req.params.id;
-    const { User } = getAspireModels();
     if (!id) return res.status(400).json({ message: "id required" });
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: "Invalid id" });
-    }
-    const user = await User.findById(id).lean();
-    if (!user) return res.status(404).json({ message: "User not found" });
-    return res.json({ data: user });
+
+    const { data: user, error } = await supabase
+      .from("test_users")
+      .select("*")
+      .eq("id", id)
+      .single();
+
+    if (error || !user) return res.status(404).json({ message: "User not found" });
+    return res.json({ data: { _id: user.id, id: user.id, ...user } });
   } catch (err) {
     console.error("getUser error:", err);
     return res.status(500).json({ message: "Server error" });

@@ -21,7 +21,7 @@ const ExamsGrid = ({ tests, setEditingTestDoc, fetchQuestions, confirmDeleteExam
         Click the pencil icon to open the editor and modify an exam's questions and details.
       </div>
 
-      <div className="grid lg:grid-cols-3 md:grid-cols-2 sm:grid-cols-1 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 w-full">
         {tests.map((t, index) => (
           <motion.div
             key={t._id || t.testId}
@@ -29,15 +29,15 @@ const ExamsGrid = ({ tests, setEditingTestDoc, fetchQuestions, confirmDeleteExam
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: index * 0.05 }}
             whileHover={{ y: -5, boxShadow: "0px 10px 20px rgba(0,0,0,0.1)" }}
-            className={`p-6 bg-gradient-to-br ${cardGradients[index % cardGradients.length]} text-white rounded-2xl shadow-lg flex flex-col justify-between h-full`}
+            className={`p-5 sm:p-6 bg-gradient-to-br ${cardGradients[index % cardGradients.length]} text-white rounded-2xl shadow-lg flex flex-col justify-between h-full`}
           >
             <div>
-              <div className="text-sm font-medium opacity-80">{t.testId}</div>
-              <div className="text-2xl font-bold mt-1">
+              <div className="text-xs sm:text-sm font-medium opacity-80">{t.testId}</div>
+              <div className="text-xl sm:text-2xl font-bold mt-1 break-words">
                 {t.title}
               </div>
-              <div className="text-sm opacity-90 mt-2 h-16">
-                {t.description}
+              <div className="text-xs sm:text-sm opacity-90 mt-2 min-h-[3rem] line-clamp-3 leading-relaxed">
+                {t.description || "No description provided."}
               </div>
             </div>
 

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import axios from "../../../axiosConfig";
 import { X, User, DollarSign, Check } from "lucide-react";
 
+import { invalidateCache } from "../../../utils/apiCache";
+
 const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
   const [formData, setFormData] = useState({
     employeeCode: "",
@@ -28,7 +30,7 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
         gender: member.gender || "Male",
         bank: member.bank || "",
         accountNumber: member.accountNumber || "",
-        basicSalary: member.basicSalary || 0,
+        basicSalary: member.basicSalary || member.baseSalary || 0,
         houseRentAllowance: member.houseRentAllowance || 0,
         employeePF: member.employeePF || 0,
         professionalTax: member.professionalTax || 0,
@@ -49,10 +51,14 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
     axios
       .put(`/payroll/members/${member._id}`, updatedMember)
       .then(() => {
+        invalidateCache("payroll:members");
         onMemberUpdated();
         onClose();
       })
-      .catch((err) => console.error(err));
+      .catch((err) => {
+        console.error(err);
+        alert(err.response?.data?.message || "Failed to update payroll member");
+      });
   };
 
   if (!isOpen) return null;

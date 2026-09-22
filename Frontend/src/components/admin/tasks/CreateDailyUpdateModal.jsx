@@ -32,7 +32,17 @@ const CreateDailyUpdateModal = ({
       setLoadingAssigners(true);
       try {
         const res = await axios.get("/admin/assigners");
-        setAssigners(res.data.data || []);
+        const list = res.data?.data || res.data || [];
+        const seen = new Set();
+        const uniqueAssigners = [];
+        list.forEach((a) => {
+          const idKey = String(a._id || a.id || a.name || "").trim();
+          if (idKey && !seen.has(idKey)) {
+            seen.add(idKey);
+            uniqueAssigners.push(a);
+          }
+        });
+        setAssigners(uniqueAssigners);
       } catch (err) {
         console.error("Failed to fetch assigners", err);
       } finally {

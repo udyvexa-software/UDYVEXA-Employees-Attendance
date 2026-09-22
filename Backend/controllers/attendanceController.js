@@ -1,33 +1,7 @@
 // controllers/attendanceController.js
+import { supabase } from "../config/supabaseClient.js";
 
-import mongoose from "mongoose";
-import getAttendanceModel from "../models/Attendance.js";
-
-/*
--------------------------------------------------------------------
-IST-SAFE HELPERS (Vercel/Deployment-proof)
--------------------------------------------------------------------
-
-The old implementation had a critical bug:
-`new Date("...")` is notoriously unreliable for parsing strings, especially
-when they come from `toLocaleString()`. A subtle Node.js version change in
-the deployment environment (like Vercel) can alter the string format,
-leading to incorrect Date objects.
-
-The new implementation avoids this entirely. It works by:
-1. Using `new Date()` which correctly captures the current time in UTC.
-2. Never creating a new `Date` object from a string.
-3. Instead, we extract time components (hour, minute) for the 'Asia/Kolkata'
-   timezone from a valid UTC Date object to perform reliable comparisons.
-*/
-
-/**
- * @description Gets the date components for a given Date object in the IST timezone.
- * @param {Date} date - The input Date object (assumed to be UTC).
- * @returns {{year: number, month: number, day: number, hours: number, minutes: number}}
- */
 const getISTComponents = (date) => {
-  // Get formatter for each part to avoid parsing issues
   const year = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
@@ -50,7 +24,6 @@ const getISTComponents = (date) => {
     minute: "2-digit",
   }).format(date);
 
-  // Handle "24" hour format which occurs for midnight
   const finalHours = hours === "24" ? 0 : parseInt(hours, 10);
 
   return {
@@ -62,40 +35,21 @@ const getISTComponents = (date) => {
   };
 };
 
-/**
- * @description Returns a reliable 'YYYY-MM-DD' string for a date in IST.
- * @param {Date} date - The input Date object.
- * @returns {string} The formatted date string.
- */
 const getISTDateString = (date) => {
   const { year, month, day } = getISTComponents(date);
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(
-    2,
-    "0",
-  )}`;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 };
 
-/**
- * @description Checks if the time of a Date object (in IST) is before a target time.
- * @param {Date} date - The input Date object.
- * @param {number} targetHours - The target hours to compare against.
- * @param {number} targetMinutes - The target minutes to compare against.
- * @returns {boolean}
- */
 const isTimeBefore = (date, targetHours, targetMinutes) => {
   const { hours, minutes } = getISTComponents(date);
-  return (
-    hours < targetHours || (hours === targetHours && minutes < targetMinutes)
-  );
+  return hours < targetHours || (hours === targetHours && minutes < targetMinutes);
 };
 
 /* ------------------------------------------------------------------
    POST /api/attendance/mark
 ------------------------------------------------------------------- */
-
 export const markAttendance = async (req, res) => {
   try {
-    const Attendance = getAttendanceModel();
     const { type, reason } = req.body;
 
     if (!["IN", "OUT", "LEAVE"].includes(type))
@@ -104,44 +58,37 @@ export const markAttendance = async (req, res) => {
     const adminId = req.admin?.id || req.admin?._id;
     if (!adminId) return res.status(401).json({ message: "Unauthorized" });
 
-    const now = new Date(); // UTC-safe
-    const date = getISTDateString(now); // IST date for grouping
+    const now = new Date();
+    const date = getISTDateString(now);
 
-    let record = await Attendance.findOne({ adminId, date }).exec();
+    // Fetch existing attendance record for today
+    const { data: record, error: fetchErr } = await supabase
+      .from("attendances")
+      .select("*")
+      .eq("admin_id", adminId)
+      .eq("date", date)
+      .maybeSingle();
 
-    // If an existing record is found but doesn't have a name, populate it from req.admin
-    if (record && !record.name) {
-      record.name = req.admin.name;
+    if (fetchErr) {
+      console.error("Attendance lookup error:", fetchErr);
     }
 
-    if (!record) {
-      if (!req.admin?.name) {
-        console.warn(
-          "⚠️ Admin name missing in req.admin for attendance marking. Using 'Unknown Admin' as fallback.",
-        );
-      }
-      record = new Attendance({
-        adminId,
-        name: req.admin.name, // Directly assign name
-        date,
-        logs: [],
-        status: type === "LEAVE" ? "Leave" : "Present",
-      });
-    }
+    let logs = record && Array.isArray(record.logs) ? [...record.logs] : [];
+    let currentStatus = record?.status || (type === "LEAVE" ? "Leave" : "Present");
 
-    if (record.status === "Leave" && type !== "LEAVE") {
+    if (record && record.status === "Leave" && type !== "LEAVE") {
       return res.status(400).json({
         message: "You are on leave today; cannot mark attendance.",
       });
     }
 
-    if (type === "LEAVE" && record.status === "Leave")
+    if (type === "LEAVE" && record?.status === "Leave")
       return res.status(400).json({ message: "Already marked leave today" });
 
-    if (record.logs.some((l) => l.type === type))
+    if (logs.some((l) => l.type === type))
       return res.status(400).json({ message: `Already clocked ${type}` });
 
-    // Late IN after 10:08 IST ⇒ require reason
+    // Late IN after 10:05 IST ⇒ require reason
     if (type === "IN") {
       if (!isTimeBefore(now, 10, 5)) {
         if (!reason?.toString().trim()) {
@@ -173,28 +120,68 @@ export const markAttendance = async (req, res) => {
           message: "Leave reason required",
         });
       }
-      record.status = "Leave";
+      currentStatus = "Leave";
     }
 
-    // --------------------------------------------------
-    // SAVE LOG (UNCHANGED)
-    // --------------------------------------------------
-    record.logs.push({ type, timestamp: now, reason: reason || "" });
-    await record.save();
+    logs.push({ type, timestamp: now.toISOString(), reason: reason || "" });
 
-    const populated = await Attendance.findById(record._id).populate(
-      "adminId",
-      "name email role",
-    );
+    let updatedRecord;
+    if (record) {
+      const { data: updated, error: updateErr } = await supabase
+        .from("attendances")
+        .update({
+          logs,
+          status: currentStatus,
+          name: req.admin?.name || record.name,
+          updated_at: now.toISOString(),
+        })
+        .eq("id", record.id)
+        .select()
+        .single();
+
+      if (updateErr) throw updateErr;
+      updatedRecord = updated;
+    } else {
+      const { data: inserted, error: insertErr } = await supabase
+        .from("attendances")
+        .insert([
+          {
+            admin_id: adminId,
+            name: req.admin?.name || "Admin",
+            date,
+            status: currentStatus,
+            logs,
+            created_at: now.toISOString(),
+            updated_at: now.toISOString(),
+          },
+        ])
+        .select()
+        .single();
+
+      if (insertErr) throw insertErr;
+      updatedRecord = inserted;
+    }
 
     return res.json({
       message: `${type} marked successfully`,
-      record: populated,
+      record: {
+        _id: updatedRecord.id,
+        id: updatedRecord.id,
+        adminId: {
+          _id: req.admin?.id,
+          id: req.admin?.id,
+          name: req.admin?.name,
+          email: req.admin?.email,
+          role: req.admin?.role,
+        },
+        name: updatedRecord.name,
+        date: updatedRecord.date,
+        status: updatedRecord.status,
+        logs: updatedRecord.logs,
+      },
     });
   } catch (err) {
     console.error("Attendance mark error:", err);
-    if (err?.code === 11000)
-      return res.status(409).json({ message: "Entry already exists" });
     return res.status(500).json({ message: "Server error" });
   }
 };
@@ -202,32 +189,35 @@ export const markAttendance = async (req, res) => {
 /* ------------------------------------------------------------------
    GET /api/attendance/me
 ------------------------------------------------------------------- */
-
 export const getMyAttendance = async (req, res) => {
   try {
-    const Attendance = getAttendanceModel();
     const adminId = req.admin?.id || req.admin?._id;
 
     if (!adminId) return res.status(401).json({ message: "Unauthorized" });
 
-    const today = await Attendance.findOne({
-      adminId,
-      date: getISTDateString(new Date()),
-    })
-      .lean()
-      .exec();
+    const todayStr = getISTDateString(new Date());
 
-    const recentDocs = await Attendance.find({ adminId })
-      .sort({ date: -1 })
-      .limit(100)
-      .lean();
+    const { data: todayDoc } = await supabase
+      .from("attendances")
+      .select("*")
+      .eq("admin_id", adminId)
+      .eq("date", todayStr)
+      .maybeSingle();
+
+    const { data: recentDocs } = await supabase
+      .from("attendances")
+      .select("*")
+      .eq("admin_id", adminId)
+      .order("date", { ascending: false })
+      .limit(100);
 
     const recentLogs = [];
 
-    for (const d of recentDocs) {
-      for (const l of d.logs) {
+    for (const d of recentDocs || []) {
+      const logsArr = Array.isArray(d.logs) ? d.logs : [];
+      for (const l of logsArr) {
         recentLogs.push({
-          _id: `${d._id}-${l._id || Math.random().toString(36).slice(2, 9)}`,
+          _id: `${d.id}-${l.timestamp || Math.random().toString(36).slice(2, 9)}`,
           date: d.date,
           type: l.type,
           timestamp: l.timestamp,
@@ -241,7 +231,17 @@ export const getMyAttendance = async (req, res) => {
 
     res.json({
       data: {
-        today: today || null,
+        today: todayDoc
+          ? {
+              _id: todayDoc.id,
+              id: todayDoc.id,
+              adminId: todayDoc.admin_id,
+              name: todayDoc.name,
+              date: todayDoc.date,
+              status: todayDoc.status,
+              logs: todayDoc.logs,
+            }
+          : null,
         recent: recentLogs.slice(0, 100),
       },
     });
@@ -252,12 +252,10 @@ export const getMyAttendance = async (req, res) => {
 };
 
 /* ------------------------------------------------------------------
-   GET /api/attendance/report
+   GET /api/attendance/report (Supreme)
 ------------------------------------------------------------------- */
-
 export const getReport = async (req, res) => {
   try {
-    const Attendance = getAttendanceModel();
     const callerRole = req.admin?.role || req.admin?.roleName || null;
 
     if (callerRole?.toLowerCase() !== "supreme") {
@@ -269,30 +267,53 @@ export const getReport = async (req, res) => {
       return res.status(400).json({ message: "month required (YYYY-MM)" });
 
     const PAGE_SIZE = 50;
-    const dateRegex = new RegExp(`^${month}`);
-    const filter = { date: { $regex: dateRegex } };
+
+    let query = supabase.from("attendances").select("*, admin:admins(id, name, email)", { count: "exact" });
+    query = query.like("date", `${month}%`);
 
     if (adminId) {
-      filter.adminId = new mongoose.Types.ObjectId(adminId);
+      query = query.eq("admin_id", adminId);
     }
 
-    const total = await Attendance.countDocuments(filter);
-    const docs = await Attendance.find(filter)
-      .populate("adminId", "name email")
-      .sort({ date: -1 })
-      .skip((page - 1) * PAGE_SIZE)
-      .limit(PAGE_SIZE)
-      .lean();
+    const { data: docs, count: total, error } = await query
+      .order("date", { ascending: false })
+      .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
+
+    if (error) throw error;
+
+    // Fetch missing admin names if Supabase relation didn't return admin object
+    const missingAdminIds = Array.from(
+      new Set(
+        (docs || [])
+          .filter((d) => !d.admin && d.admin_id)
+          .map((d) => d.admin_id)
+      )
+    );
+
+    let adminMap = {};
+    if (missingAdminIds.length > 0) {
+      try {
+        const { data: adminsData } = await supabase
+          .from("admins")
+          .select("id, name, email")
+          .in("id", missingAdminIds);
+
+        (adminsData || []).forEach((adm) => {
+          adminMap[adm.id] = adm;
+        });
+      } catch (admErr) {
+        console.error("Error fetching admin lookup map:", admErr);
+      }
+    }
 
     let lateCount = 0;
     let earlyCount = 0;
     let leaveCount = 0;
 
-    const rows = docs.map((d) => {
+    const rows = (docs || []).map((d) => {
       const flags = [];
-      const logs = [...d.logs];
+      const logs = Array.isArray(d.logs) ? [...d.logs] : [];
 
-      // Leave Check
       if (logs.some((l) => l.type === "LEAVE")) {
         leaveCount++;
         flags.push("Leave");
@@ -309,7 +330,6 @@ export const getReport = async (req, res) => {
       const firstInTimestamp = inLogs[0]?.timestamp;
       const lastOutTimestamp = outLogs[outLogs.length - 1]?.timestamp;
 
-      // Late IN check (after 10:0r IST)
       if (firstInTimestamp) {
         if (!isTimeBefore(new Date(firstInTimestamp), 10, 5)) {
           lateCount++;
@@ -317,7 +337,6 @@ export const getReport = async (req, res) => {
         }
       }
 
-      // Early OUT check (before 18:55 IST)
       if (lastOutTimestamp) {
         if (isTimeBefore(new Date(lastOutTimestamp), 18, 55)) {
           earlyCount++;
@@ -325,13 +344,28 @@ export const getReport = async (req, res) => {
         }
       }
 
+      const adminObj = d.admin || adminMap[d.admin_id] || null;
+      const employeeName =
+        adminObj?.name ||
+        (d.name && d.name !== "Unknown" ? d.name : null) ||
+        adminObj?.email ||
+        "Staff Member";
+
       return {
-        adminId: d.adminId,
+        adminId: {
+          _id: d.admin_id,
+          id: d.admin_id,
+          name: employeeName,
+          email: adminObj?.email || "",
+        },
+        name: employeeName,
         date: d.date,
         logs,
         flags: [...new Set(flags)],
       };
     });
+
+    const totalNum = total || rows.length;
 
     return res.json({
       data: {
@@ -339,9 +373,9 @@ export const getReport = async (req, res) => {
         meta: {
           page: Number(page),
           pageSize: PAGE_SIZE,
-          total,
-          totalPages: Math.ceil(total / PAGE_SIZE),
-          hasNextPage: Number(page) < Math.ceil(total / PAGE_SIZE),
+          total: totalNum,
+          totalPages: Math.ceil(totalNum / PAGE_SIZE),
+          hasNextPage: Number(page) < Math.ceil(totalNum / PAGE_SIZE),
         },
         summary: { lateCount, earlyCount, leaveCount },
       },
@@ -355,26 +389,67 @@ export const getReport = async (req, res) => {
 /* ------------------------------------------------------------------
    GET /api/attendance/all (Supreme)
 ------------------------------------------------------------------- */
-
 export const getAllAttendance = async (req, res) => {
   try {
-    const Attendance = getAttendanceModel();
     const callerRole = req.admin?.role || req.admin?.roleName || null;
 
     if (callerRole?.toLowerCase() !== "supreme")
       return res.status(403).json({ message: "Forbidden" });
 
     const { month, limit = 200 } = req.query;
-    const filter = {};
+    let query = supabase.from("attendances").select("*, admin:admins(id, name, email, role)");
 
-    if (month) filter.date = { $regex: `^${month}` };
+    if (month) {
+      query = query.like("date", `${month}%`);
+    }
 
-    const logs = await Attendance.find(filter)
-      .populate("adminId", "name email role")
-      .sort({ date: -1 })
+    const { data: logs, error } = await query
+      .order("date", { ascending: false })
       .limit(Number(limit));
 
-    res.json({ data: logs });
+    if (error) throw error;
+
+    const missingAdminIds = Array.from(
+      new Set(
+        (logs || [])
+          .filter((d) => !d.admin && d.admin_id)
+          .map((d) => d.admin_id)
+      )
+    );
+
+    let adminMap = {};
+    if (missingAdminIds.length > 0) {
+      const { data: adminsData } = await supabase
+        .from("admins")
+        .select("id, name, email, role")
+        .in("id", missingAdminIds);
+
+      (adminsData || []).forEach((adm) => {
+        adminMap[adm.id] = adm;
+      });
+    }
+
+    const formatted = (logs || []).map((d) => {
+      const adminObj = d.admin || adminMap[d.admin_id] || null;
+      const employeeName = adminObj?.name || (d.name && d.name !== "Unknown" ? d.name : null) || adminObj?.email || "Staff Member";
+      return {
+        _id: d.id,
+        id: d.id,
+        adminId: {
+          _id: d.admin_id,
+          id: d.admin_id,
+          name: employeeName,
+          email: adminObj?.email || "",
+          role: adminObj?.role || "Admin",
+        },
+        name: employeeName,
+        date: d.date,
+        status: d.status,
+        logs: d.logs,
+      };
+    });
+
+    res.json({ data: formatted });
   } catch (err) {
     console.error("Fetch attendance error:", err);
     res.status(500).json({ message: "Server error" });
@@ -384,103 +459,64 @@ export const getAllAttendance = async (req, res) => {
 /* ------------------------------------------------------------------
    GET /api/attendance/export
 ------------------------------------------------------------------- */
-
 export const exportAttendanceData = async (req, res) => {
   try {
-    const Attendance = getAttendanceModel();
-    const logs = await Attendance.find().populate("adminId", "name email role");
-    res.json({ data: logs });
+    const { data: logs, error } = await supabase
+      .from("attendances")
+      .select("*, admin:admins(id, name, email, role)")
+      .order("date", { ascending: false });
+
+    if (error) throw error;
+
+    const missingAdminIds = Array.from(
+      new Set(
+        (logs || [])
+          .filter((d) => !d.admin && d.admin_id)
+          .map((d) => d.admin_id)
+      )
+    );
+
+    let adminMap = {};
+    if (missingAdminIds.length > 0) {
+      const { data: adminsData } = await supabase
+        .from("admins")
+        .select("id, name, email, role")
+        .in("id", missingAdminIds);
+
+      (adminsData || []).forEach((adm) => {
+        adminMap[adm.id] = adm;
+      });
+    }
+
+    const formatted = (logs || []).map((d) => {
+      const adminObj = d.admin || adminMap[d.admin_id] || null;
+      const employeeName = adminObj?.name || (d.name && d.name !== "Unknown" ? d.name : null) || adminObj?.email || "Staff Member";
+      return {
+        _id: d.id,
+        id: d.id,
+        adminId: {
+          _id: d.admin_id,
+          id: d.admin_id,
+          name: employeeName,
+          email: adminObj?.email || "",
+          role: adminObj?.role || "Admin",
+        },
+        name: employeeName,
+        date: d.date,
+        status: d.status,
+        logs: d.logs,
+      };
+    });
+
+    res.json({ data: formatted });
   } catch (err) {
     console.error("Export attendance error:", err);
     res.status(500).json({ message: "Export failed" });
   }
 };
 
-// export const exportFullMonth = async (req, res) => {
-//   try {
-//     const Attendance = getAttendanceModel();
-//     const { Admin } = getAdminModels();
-
-//     if (req.admin.role !== "Supreme")
-//       return res.status(403).json({ message: "Forbidden" });
-
-//     const { month, adminId } = req.query;
-//     const dateRegex = new RegExp(`^${month}`);
-//     const filter = { date: { $regex: dateRegex } };
-//     if (adminId) filter.adminId = adminId;
-
-//     const docs = await Attendance.find(filter)
-//       .populate("adminId", "name role")
-//       .lean();
-
-//     const staffMap = {};
-//     const logsMap = {};
-//     const summaryMap = {};
-
-//     for (const d of docs) {
-//       const id = d.adminId._id.toString();
-//       if (!staffMap[id]) staffMap[id] = d.adminId;
-//       if (!logsMap[id]) logsMap[id] = [];
-//       if (!summaryMap[id])
-//         summaryMap[id] = {
-//           workingDays: 0,
-//           present: 0,
-//           leave: 0,
-//           absent: 0,
-//           late: 0,
-//           early: 0,
-//           logoutMiss: 0,
-//           hours: 0,
-//         };
-
-//       const flags = d.flags || [];
-//       summaryMap[id].workingDays++;
-
-//       if (flags.includes("Leave")) summaryMap[id].leave++;
-//       else if (d.logs.some((l) => l.type === "IN")) summaryMap[id].present++;
-//       else summaryMap[id].absent++;
-
-//       if (flags.includes("Late")) summaryMap[id].late++;
-//       if (flags.includes("Early")) summaryMap[id].early++;
-
-//       const inLogs = d.logs.filter((l) => l.type === "IN");
-//       const outLogs = d.logs.filter((l) => l.type === "OUT");
-
-//       if (inLogs.length && !outLogs.length) summaryMap[id].logoutMiss++;
-
-//       if (inLogs.length && outLogs.length) {
-//         const hrs =
-//           (new Date(outLogs[outLogs.length - 1].timestamp) -
-//             new Date(inLogs[0].timestamp)) /
-//           (1000 * 60 * 60);
-//         summaryMap[id].hours += hrs;
-//       }
-
-//       logsMap[id].push({
-//         Date: d.date,
-//         Status:
-//           flags.includes("Leave") ? "Leave"
-//           : inLogs.length ? "Present"
-//           : "Absent",
-//       });
-//     }
-
-//     res.json({
-//       staff: Object.values(staffMap),
-//       logs: logsMap,
-//       summary: summaryMap,
-//     });
-//   } catch (err) {
-//     res.status(500).json({ message: "Server error" });
-//   }
-// };
-
-/* ------------------------------------------------------------------
-   GET /api/attendance/export-full (Supreme)
-------------------------------------------------------------------- */
 export const exportFullMonth = async (req, res) => {
   try {
-    const Attendance = getAttendanceModel();
     const callerRole = req.admin?.role || req.admin?.roleName;
 
     if (callerRole?.toLowerCase() !== "supreme") {
@@ -492,14 +528,55 @@ export const exportFullMonth = async (req, res) => {
       return res.status(400).json({ message: "month required (YYYY-MM)" });
     }
 
-    const data = await Attendance.find({
-      date: { $regex: `^${month}` },
-    })
-      .populate("adminId", "name email role")
-      .sort({ date: 1 })
-      .lean();
+    const { data: logs, error } = await supabase
+      .from("attendances")
+      .select("*, admin:admins(id, name, email, role)")
+      .like("date", `${month}%`)
+      .order("date", { ascending: true });
 
-    return res.json({ logs: data });
+    if (error) throw error;
+
+    const missingAdminIds = Array.from(
+      new Set(
+        (logs || [])
+          .filter((d) => !d.admin && d.admin_id)
+          .map((d) => d.admin_id)
+      )
+    );
+
+    let adminMap = {};
+    if (missingAdminIds.length > 0) {
+      const { data: adminsData } = await supabase
+        .from("admins")
+        .select("id, name, email, role")
+        .in("id", missingAdminIds);
+
+      (adminsData || []).forEach((adm) => {
+        adminMap[adm.id] = adm;
+      });
+    }
+
+    const formatted = (logs || []).map((d) => {
+      const adminObj = d.admin || adminMap[d.admin_id] || null;
+      const employeeName = adminObj?.name || (d.name && d.name !== "Unknown" ? d.name : null) || adminObj?.email || "Staff Member";
+      return {
+        _id: d.id,
+        id: d.id,
+        adminId: {
+          _id: d.admin_id,
+          id: d.admin_id,
+          name: employeeName,
+          email: adminObj?.email || "",
+          role: adminObj?.role || "Admin",
+        },
+        name: employeeName,
+        date: d.date,
+        status: d.status,
+        logs: d.logs,
+      };
+    });
+
+    return res.json({ logs: formatted });
   } catch (err) {
     console.error("Export-full error:", err);
     return res.status(500).json({ message: "Export failed" });

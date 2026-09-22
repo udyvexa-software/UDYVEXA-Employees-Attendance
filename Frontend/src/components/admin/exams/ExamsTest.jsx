@@ -284,17 +284,17 @@ export default function ExamsTest({ token: incomingToken }) {
   };
 
   return (
-    <div className="p-4 md:p-6">
+    <div className="w-full max-w-full overflow-x-hidden">
       <PageTitle
         title="Exams"
         right={
-          <div className="flex items-center gap-4">
-            <div className="bg-white rounded-xl p-1 flex shadow-sm border">
+          <div className="w-full sm:w-auto">
+            <div className="bg-white rounded-xl p-1 grid grid-cols-3 sm:flex shadow-sm border w-full sm:w-auto gap-1">
               <button
                 onClick={() => setTab("results")}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                className={`px-2 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors text-center truncate ${
                   tab === "results"
-                    ? "bg-indigo-600 text-white"
+                    ? "bg-indigo-600 text-white shadow-xs"
                     : "text-slate-600 hover:bg-slate-100"
                 }`}
               >
@@ -302,9 +302,9 @@ export default function ExamsTest({ token: incomingToken }) {
               </button>
               <button
                 onClick={() => setTab("edit")}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                className={`px-2 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors text-center truncate ${
                   tab === "edit"
-                    ? "bg-indigo-600 text-white"
+                    ? "bg-indigo-600 text-white shadow-xs"
                     : "text-slate-600 hover:bg-slate-100"
                 }`}
               >
@@ -312,9 +312,9 @@ export default function ExamsTest({ token: incomingToken }) {
               </button>
               <button
                 onClick={() => setTab("add")}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
+                className={`px-2 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors text-center truncate ${
                   tab === "add"
-                    ? "bg-indigo-600 text-white"
+                    ? "bg-indigo-600 text-white shadow-xs"
                     : "text-slate-600 hover:bg-slate-100"
                 }`}
               >

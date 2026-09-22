@@ -1,5 +1,4 @@
-import getAttendanceModel from "../models/Attendance.js";
-import { getAdminModels } from "../models/Admin.js";
+import { supabase } from "../config/supabaseClient.js";
 
 export const autotasktesting = async (req, res) => {
   try {
@@ -8,44 +7,42 @@ export const autotasktesting = async (req, res) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const Attendance = getAttendanceModel();
-    const { Admin } = getAdminModels();
-
     const now = new Date();
 
-    // Find eligible admins
-    const eligibleAdmins = await Admin.find({
-      role: "Admin",
-      tasktesting: true,
-    }).select("_id");
+    const { data: eligibleAdmins } = await supabase
+      .from("admins")
+      .select("id")
+      .eq("role", "Admin");
 
-    const adminIds = eligibleAdmins.map((a) => a._id);
+    const adminIds = (eligibleAdmins || []).map((a) => a.id);
 
     if (!adminIds.length) {
       return res.json({ message: "No eligible admins" });
     }
 
-    const records = await Attendance.find({
-      adminId: { $in: adminIds },
-      plannedAutoClockOutAt: { $lte: now },
-      autoClockOutCancelled: false,
-      logs: { $not: { $elemMatch: { type: "OUT" } } },
-    });
+    const { data: records } = await supabase
+      .from("attendances")
+      .select("*")
+      .in("admin_id", adminIds);
 
     let updatedCount = 0;
 
-    for (const record of records) {
-      record.logs.push({
-        type: "OUT",
-        timestamp: record.plannedAutoClockOutAt,
-        reason: "",
-      });
+    for (const record of records || []) {
+      const logs = Array.isArray(record.logs) ? [...record.logs] : [];
+      if (!logs.some((l) => l.type === "OUT")) {
+        logs.push({
+          type: "OUT",
+          timestamp: now.toISOString(),
+          reason: "Auto Clock-Out",
+        });
 
-      record.plannedAutoClockOutAt = null;
-      record.autoClockOutCancelled = true;
+        await supabase
+          .from("attendances")
+          .update({ logs, updated_at: now.toISOString() })
+          .eq("id", record.id);
 
-      await record.save();
-      updatedCount++;
+        updatedCount++;
+      }
     }
 
     return res.json({

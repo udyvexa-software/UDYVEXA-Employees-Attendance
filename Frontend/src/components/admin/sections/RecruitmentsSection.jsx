@@ -178,7 +178,7 @@ const RecruitmentsSection = ({ onRecruitmentsSeen }) => {
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {filtered.map((applicant, i) => (
               <RecruitmentCard
-                key={applicant._id || i}
+                key={applicant._id || applicant.id || `applicant-${i}`}
                 applicant={applicant}
                 onUpdateStatus={updateStatus}
                 onViewResume={viewResume}

@@ -1,530 +1,344 @@
-import mongoose from "mongoose";
-import { getTaskModel } from "../models/Task.js";
-import { getNotificationModel } from "../models/Notification.js";
-import { getAdminModels } from "../models/Admin.js";
-import { getRoleModel } from "../models/Role.js";
+// controllers/taskController.js
+import { supabase } from "../config/supabaseClient.js";
 import { createNotificationHelper } from "./notificationController.js";
 
-// Helper function to safely populate Task documents without N+1 query overhead
-const populateTaskDetails = async (tasks) => {
-  if (!Array.isArray(tasks) || tasks.length === 0) return tasks;
+const formatTaskRecord = async (tasks) => {
+  if (!Array.isArray(tasks) || tasks.length === 0) return [];
 
-  const { Admin, SupremeAdmin } = getAdminModels();
-
-  const adminIdsToFetch = new Set();
-  const supremeIdsToFetch = new Set();
-
+  const adminIds = new Set();
   tasks.forEach((t) => {
-    if (!t) return;
-    if (t.assignedTo && mongoose.Types.ObjectId.isValid(t.assignedTo)) {
-      adminIdsToFetch.add(t.assignedTo.toString());
-    }
-    if (t.assignedBy && mongoose.Types.ObjectId.isValid(t.assignedBy)) {
-      adminIdsToFetch.add(t.assignedBy.toString());
-      supremeIdsToFetch.add(t.assignedBy.toString());
-    }
-    if (Array.isArray(t.requests)) {
-      t.requests.forEach((r) => {
-        if (r && r.requestedBy && mongoose.Types.ObjectId.isValid(r.requestedBy)) {
-          if (r.requestedByModel === "SupremeAdmin") {
-            supremeIdsToFetch.add(r.requestedBy.toString());
-          } else {
-            adminIdsToFetch.add(r.requestedBy.toString());
-            supremeIdsToFetch.add(r.requestedBy.toString());
-          }
-        }
-      });
-    }
+    if (t.assigned_to) adminIds.add(t.assigned_to);
+    if (t.assigned_by) adminIds.add(t.assigned_by);
+    const requests = Array.isArray(t.requests) ? t.requests : [];
+    requests.forEach((r) => {
+      if (r && r.requestedBy) adminIds.add(typeof r.requestedBy === "object" ? r.requestedBy.id || r.requestedBy._id : r.requestedBy);
+    });
   });
 
-  const [adminsList, supremeList] = await Promise.all([
-    adminIdsToFetch.size > 0
-      ? Admin.find({ _id: { $in: Array.from(adminIdsToFetch) } })
-          .select("name role _id")
-          .lean()
-          .catch(() => [])
-      : [],
-    supremeIdsToFetch.size > 0
-      ? SupremeAdmin.find({ _id: { $in: Array.from(supremeIdsToFetch) } })
-          .select("name role _id")
-          .lean()
-          .catch(() => [])
-      : [],
-  ]);
+  const { data: admins } = adminIds.size > 0
+    ? await supabase.from("admins").select("id, name, role, email").in("id", Array.from(adminIds))
+    : { data: [] };
 
-  const adminMap = new Map((adminsList || []).map((u) => [u._id.toString(), u]));
-  const supremeMap = new Map((supremeList || []).map((u) => [u._id.toString(), u]));
+  const adminMap = new Map((admins || []).map((a) => [a.id, { _id: a.id, id: a.id, name: a.name, role: a.role, email: a.email }]));
 
   return tasks.map((t) => {
-    if (!t) return t;
-    const taskObj = typeof t.toObject === "function" ? t.toObject() : { ...t };
+    const requests = Array.isArray(t.requests) ? t.requests : [];
+    const formattedRequests = requests.map((r) => {
+      const reqUserId = typeof r.requestedBy === "object" ? r.requestedBy.id || r.requestedBy._id : r.requestedBy;
+      const userObj = adminMap.get(reqUserId);
+      return {
+        _id: r._id || r.id || Math.random().toString(36).slice(2, 9),
+        id: r._id || r.id,
+        message: r.message || "",
+        requestedBy: userObj || (typeof r.requestedBy === "object" ? r.requestedBy : { _id: reqUserId, id: reqUserId, name: "User" }),
+        requestedByModel: r.requestedByModel || "Admin",
+        read: r.read || false,
+        readBySupreme: r.readBySupreme || false,
+        readByNormal: r.readByNormal || false,
+        createdAt: r.createdAt || r.created_at,
+      };
+    });
 
-    // Populate assignedTo
-    if (taskObj.assignedTo && mongoose.Types.ObjectId.isValid(taskObj.assignedTo)) {
-      const idStr = taskObj.assignedTo.toString();
-      taskObj.assignedTo = adminMap.get(idStr) || { _id: idStr, name: "Admin" };
-    } else if (taskObj.assignedTo && typeof taskObj.assignedTo !== "object") {
-      taskObj.assignedTo = { _id: taskObj.assignedTo, name: "Admin" };
-    }
+    const assignedToObj = adminMap.get(t.assigned_to) || (t.assigned_to ? { _id: t.assigned_to, id: t.assigned_to, name: "Admin" } : { name: "N/A" });
+    const assignedByObj = adminMap.get(t.assigned_by) || (t.assigned_by ? { _id: t.assigned_by, id: t.assigned_by, name: "Admin" } : { name: "Supreme Admin" });
 
-    // Populate assignedBy
-    if (taskObj.assignedBy && mongoose.Types.ObjectId.isValid(taskObj.assignedBy)) {
-      const idStr = taskObj.assignedBy.toString();
-      taskObj.assignedBy =
-        adminMap.get(idStr) || supremeMap.get(idStr) || { _id: idStr, name: "Supreme Admin" };
-    } else if (taskObj.assignedBy && typeof taskObj.assignedBy !== "object") {
-      taskObj.assignedBy = { _id: taskObj.assignedBy, name: "Supreme Admin" };
-    }
+    const commentsList = formattedRequests.map((r) => r.message).filter(Boolean);
+    const latestComment = commentsList.length > 0 ? commentsList[commentsList.length - 1] : "";
 
-    // Populate requests.requestedBy
-    if (Array.isArray(taskObj.requests)) {
-      taskObj.requests = taskObj.requests.map((r) => {
-        if (!r) return r;
-        if (r.requestedBy && mongoose.Types.ObjectId.isValid(r.requestedBy)) {
-          const rIdStr = r.requestedBy.toString();
-          const reqUser =
-            r.requestedByModel === "SupremeAdmin"
-              ? supremeMap.get(rIdStr) || adminMap.get(rIdStr)
-              : adminMap.get(rIdStr) || supremeMap.get(rIdStr);
-
-          return {
-            ...r,
-            requestedBy: reqUser || { _id: rIdStr, name: "User" },
-          };
-        } else if (r.requestedBy && typeof r.requestedBy !== "object") {
-          return { ...r, requestedBy: { _id: r.requestedBy, name: "User" } };
-        }
-        return r;
-      });
-    }
-
-    return taskObj;
+    return {
+      _id: t.id,
+      id: t.id,
+      title: t.title || "Untitled Task",
+      description: t.description || "",
+      assignedTo: assignedToObj,
+      assignedBy: assignedByObj,
+      dueDate: t.due_date || t.dueDate,
+      priority: t.priority || "Low",
+      status: t.status || "Pending",
+      isNew: t.is_new ?? t.isNew ?? true,
+      requests: formattedRequests,
+      comments: commentsList,
+      latestComment: latestComment || "No comments",
+      createdAt: t.created_at || t.createdAt,
+      updatedAt: t.updated_at || t.updatedAt,
+    };
   });
 };
 
 export const createTask = async (req, res) => {
   try {
-    const Task = getTaskModel();
-    const { Admin } = getAdminModels();
-    const Role = getRoleModel();
     const { title, description, assignedTo, dueDate, priority } = req.body;
-    const assignedBy = req.admin._id;
+    const assignedBy = req.admin?.id || req.admin?._id;
 
-    if (req.admin.role !== "Supreme") {
-      const currentUserRoleName = req.admin.role;
-      const currentUserRole = await Role.findOne({ name: currentUserRoleName });
-      
-      if (!currentUserRole) {
-        return res.status(403).json({ message: "Your role cannot assign tasks." });
-      }
+    const { data: created, error } = await supabase
+      .from("tasks")
+      .insert([
+        {
+          title: title.trim(),
+          description: description ? description.trim() : "",
+          assigned_to: assignedTo,
+          assigned_by: assignedBy,
+          due_date: new Date(dueDate).toISOString(),
+          priority: priority || "Low",
+          status: "Pending",
+          is_new: true,
+          requests: [],
+        },
+      ])
+      .select()
+      .single();
 
-      const targetUser = await Admin.findById(assignedTo);
-      if (!targetUser) {
-        return res.status(404).json({ message: "Target user not found" });
-      }
+    if (error) {
+      return res.status(500).json({ message: "Task creation failed", error: error.message });
+    }
 
-      const targetRole = await Role.findOne({ name: targetUser.role });
-      if (!targetRole || String(targetRole.reportsTo) !== String(currentUserRole._id)) {
-        return res.status(403).json({ message: "You can only assign tasks to your direct subordinates." });
+    if (String(assignedBy) !== String(assignedTo)) {
+      try {
+        await createNotificationHelper({
+          title: `New Task Assigned: ${title}`,
+          message: `You have been assigned a new task: ${title}`,
+          type: "task_assigned",
+          sender: assignedBy,
+          recipient: assignedTo,
+          targetTab: "tasks",
+          targetId: created.id,
+        });
+      } catch (notifErr) {
+        console.error("Task notification error:", notifErr);
       }
     }
 
-    const task = new Task({
-      title,
-      description,
-      assignedTo,
-      assignedBy,
-      dueDate,
-      priority,
-    });
-
-    await task.save();
-
-    const senderId = String(assignedBy);
-    const receiverId = String(assignedTo);
-
-    console.log("Sender:", senderId);
-    console.log("Receiver:", receiverId);
-
-    let notification = null;
-    if (senderId !== receiverId) {
-      notification = await createNotificationHelper({
-        title: `New Task Assigned: ${title}`,
-        message: `You have been assigned a new task: ${title}`,
-        type: "task_assigned",
-        sender: assignedBy,
-        recipient: assignedTo,
-        targetTab: "tasks",
-        targetId: String(task._id),
-      });
-    }
-
-    console.log("Notification Created:", notification?._id || "None");
-
-    const rawTask = await Task.findById(task._id).lean();
-    const [populatedTask] = await populateTaskDetails([rawTask]);
-
-    res.status(201).json(populatedTask);
+    const [populated] = await formatTaskRecord([created]);
+    res.status(201).json(populated);
   } catch (err) {
-    console.error("==================================");
-    console.error("ERROR MESSAGE:", err.message);
-    console.error("STACK:", err.stack);
-    console.error("FULL ERROR:", err);
-    console.error("==================================");
-
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-      stack: err.stack,
-    });
+    console.error("Create task error:", err);
+    res.status(500).json({ message: "Server error", error: err.message });
   }
 };
 
 export const getTasks = async (req, res) => {
   try {
-    const Task = getTaskModel();
-
-    let query = {};
+    const currentUserId = req.admin?.id || req.admin?._id;
     const { type } = req.query;
 
-    if (req.admin.role === "Supreme") {
-      query = { assignedBy: req.admin._id };
+    let query = supabase.from("tasks").select("*");
+
+    if (req.admin?.role === "Supreme") {
+      if (type === "assigned_by") {
+        query = query.eq("assigned_by", currentUserId);
+      } else if (type === "assigned_to") {
+        query = query.eq("assigned_to", currentUserId);
+      }
+      // If no type specified for Supreme, get all tasks
     } else {
       if (type === "assigned_by") {
-        query = { assignedBy: req.admin._id };
+        query = query.eq("assigned_by", currentUserId);
       } else {
-        query = { assignedTo: req.admin._id };
+        query = query.eq("assigned_to", currentUserId);
       }
     }
 
-    const rawTasks = await Task.find(query).sort({ createdAt: -1 }).lean();
-    const tasks = await populateTaskDetails(rawTasks);
+    const { data: tasks, error } = await query.order("created_at", { ascending: false });
 
-    res.json(tasks);
+    if (error) throw error;
+
+    const formatted = await formatTaskRecord(tasks || []);
+    res.json({ data: formatted });
   } catch (err) {
-    console.error("==================================");
-    console.error("ERROR MESSAGE:", err.message);
-    console.error("STACK:", err.stack);
-    console.error("FULL ERROR:", err);
-    console.error("==================================");
-
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-      stack: err.stack,
-    });
+    console.error("Get tasks error:", err);
+    res.status(500).json({ message: "Server error", error: err.message });
   }
 };
 
 export const updateTaskStatus = async (req, res) => {
   try {
-    const Task = getTaskModel();
     const { id } = req.params;
     const { status } = req.body;
 
-    const task = await Task.findById(id).lean();
+    const { data: updated, error } = await supabase
+      .from("tasks")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .select()
+      .single();
 
-    if (!task) {
+    if (error || !updated) {
       return res.status(404).json({ message: "Task not found" });
     }
 
-    const currentUserId = String(req.admin?._id || req.admin?.id);
-    const assignedToId = String(task.assignedTo?._id || task.assignedTo || "");
-    const assignedById = String(task.assignedBy?._id || task.assignedBy || "");
-    const isSupreme = req.admin?.role === "Supreme" || req.admin?.constructor?.modelName === "SupremeAdmin";
-
-    const canAccess = isSupreme || currentUserId === assignedToId || currentUserId === assignedById;
-
-    if (!canAccess) {
-      return res.status(403).json({ message: "Not authorized to update task status" });
-    }
-
-    await Task.findByIdAndUpdate(id, { $set: { status } });
-    const updatedTask = await Task.findById(id).lean();
-    const [populated] = await populateTaskDetails([updatedTask]);
-
-    res.json(populated);
+    const [populated] = await formatTaskRecord([updated]);
+    res.json({ message: "Task status updated", task: populated });
   } catch (err) {
-    console.error("==================================");
-    console.error("ERROR MESSAGE:", err.message);
-    console.error("STACK:", err.stack);
-    console.error("FULL ERROR:", err);
-    console.error("==================================");
-
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-      stack: err.stack,
-    });
+    console.error("Update task status error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
 
 export const deleteTask = async (req, res) => {
   try {
-    const Task = getTaskModel();
     const { id } = req.params;
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const userRole = req.admin?.role;
 
-    if (req.admin.role !== "Supreme") {
-      return res.status(403).json({ message: "Not authorized" });
-    }
+    const { data: task, error: fetchErr } = await supabase
+      .from("tasks")
+      .select("id, assigned_by")
+      .eq("id", id)
+      .single();
 
-    const task = await Task.findById(id);
-
-    if (!task) {
+    if (fetchErr || !task) {
       return res.status(404).json({ message: "Task not found" });
     }
 
-    await task.deleteOne();
+    if (userRole !== "Supreme" && userRole !== "Manager" && String(task.assigned_by) !== String(currentUserId)) {
+      return res.status(403).json({ message: "Forbidden: Not authorized to delete this task" });
+    }
+
+    const { error } = await supabase.from("tasks").delete().eq("id", id);
+    if (error) throw error;
 
     res.json({ message: "Task deleted successfully" });
   } catch (err) {
-    console.error("==================================");
-    console.error("ERROR MESSAGE:", err.message);
-    console.error("STACK:", err.stack);
-    console.error("FULL ERROR:", err);
-    console.error("==================================");
-
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-      stack: err.stack,
-    });
-  }
-};
-
-export const markTasksAsSeen = async (req, res) => {
-  try {
-    const Task = getTaskModel();
-    const adminId = req.admin._id;
-
-    await Task.updateMany(
-      { assignedTo: adminId, isNew: true },
-      { $set: { isNew: false } }
-    );
-
-    res.status(200).json({ message: "Tasks marked as seen" });
-  } catch (err) {
-    console.error("==================================");
-    console.error("ERROR MESSAGE:", err.message);
-    console.error("STACK:", err.stack);
-    console.error("FULL ERROR:", err);
-    console.error("==================================");
-
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-      stack: err.stack,
-    });
+    console.error("Delete task error:", err);
+    res.status(500).json({ message: "Server error", error: err.message });
   }
 };
 
 export const addTaskRequest = async (req, res) => {
   try {
-    const Task = getTaskModel();
     const { id } = req.params;
     const { message } = req.body;
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const isSupreme = req.admin?.role === "Supreme";
 
     if (!message || !message.trim()) {
-      return res.status(400).json({ message: "Message text is required." });
+      return res.status(400).json({ message: "Message is required" });
     }
 
-    const task = await Task.findById(id).lean();
+    const { data: task, error: fetchErr } = await supabase
+      .from("tasks")
+      .select("*")
+      .eq("id", id)
+      .single();
 
-    if (!task) {
+    if (fetchErr || !task) {
       return res.status(404).json({ message: "Task not found" });
     }
 
-    const currentUserId = String(req.admin?._id || req.admin?.id);
-    const assignedToId = String(task.assignedTo?._id || task.assignedTo || "");
-    const assignedById = String(task.assignedBy?._id || task.assignedBy || "");
-    const isSupreme = req.admin?.role === "Supreme" || req.admin?.constructor?.modelName === "SupremeAdmin";
-
-    const canAccess =
-      isSupreme ||
-      currentUserId === assignedToId ||
-      currentUserId === assignedById;
-
-    if (!canAccess) {
-      return res.status(403).json({ message: "Not authorized to post in this discussion" });
-    }
-
+    const requests = Array.isArray(task.requests) ? [...task.requests] : [];
     const newRequest = {
+      _id: Math.random().toString(36).slice(2, 11),
       message: message.trim(),
-      requestedBy: req.admin._id,
+      requestedBy: currentUserId,
       requestedByModel: isSupreme ? "SupremeAdmin" : "Admin",
       read: false,
       readBySupreme: isSupreme,
       readByNormal: false,
-      createdAt: new Date(),
+      createdAt: new Date().toISOString(),
     };
 
-    await Task.findByIdAndUpdate(id, {
-      $push: { requests: newRequest },
-    });
+    requests.push(newRequest);
 
-    const receiverId = isSupreme ? assignedToId : assignedById;
+    const { data: updatedTask, error: updateErr } = await supabase
+      .from("tasks")
+      .update({ requests, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .select()
+      .single();
 
-    if (receiverId && receiverId !== "undefined" && receiverId !== "[object Object]" && currentUserId !== receiverId) {
+    if (updateErr) throw updateErr;
+
+    const receiverId = isSupreme ? task.assigned_to : task.assigned_by;
+
+    if (receiverId && String(receiverId) !== String(currentUserId)) {
       try {
         await createNotificationHelper({
           title: `Task Message: ${task.title}`,
           message: `${req.admin.name || "User"}: ${message.trim()}`,
           type: "task_request",
-          sender: req.admin._id,
+          sender: currentUserId,
           recipient: receiverId,
           targetTab: "tasks",
-          targetId: String(task._id),
+          targetId: task.id,
         });
       } catch (notifErr) {
-        console.error("Non-blocking notification error:", notifErr);
+        console.error("Task message notification error:", notifErr);
       }
     }
 
-    const updatedRawTask = await Task.findById(task._id).lean();
-    const [populatedTask] = await populateTaskDetails([updatedRawTask]);
-
-    return res.status(200).json(populatedTask);
+    const [populated] = await formatTaskRecord([updatedTask]);
+    return res.status(200).json(populated);
   } catch (err) {
-    console.error("==================================");
-    console.error("ERROR MESSAGE:", err.message);
-    console.error("STACK:", err.stack);
-    console.error("FULL ERROR:", err);
-    console.error("==================================");
+    console.error("Add task request error:", err);
+    res.status(500).json({ message: "Server error", error: err.message });
+  }
+};
 
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-      stack: err.stack,
-    });
+export const markTasksAsSeen = async (req, res) => {
+  try {
+    const currentUserId = req.admin?.id || req.admin?._id;
+
+    await supabase
+      .from("tasks")
+      .update({ is_new: false })
+      .eq("assigned_to", currentUserId)
+      .eq("is_new", true);
+
+    res.status(200).json({ message: "Tasks marked as seen" });
+  } catch (err) {
+    console.error("Mark tasks as seen error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
 
 export const markTaskNotificationsAsRead = async (req, res) => {
   try {
-    const Task = getTaskModel();
-    const Notification = getNotificationModel();
-
     const taskId = req.params.taskId || req.params.id;
-    const currentUserId = req.admin?._id || req.admin?.id;
-    if (!currentUserId) {
-      return res.status(401).json({ message: "User not authenticated" });
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const isSupreme = req.admin?.role === "Supreme";
+
+    if (!currentUserId || !taskId) {
+      return res.status(400).json({ message: "Invalid user or task ID" });
     }
 
-    const currentUserIdStr = String(currentUserId);
-    const isSupreme =
-      req.admin?.role === "Supreme" ||
-      req.admin?.constructor?.modelName === "SupremeAdmin";
+    // 1. Mark in Notifications table
+    await supabase
+      .from("notifications")
+      .update({ is_read: true, read: true, read_at: new Date().toISOString() })
+      .eq("recipient_id", currentUserId)
+      .eq("target_id", taskId);
 
-    if (!taskId) {
-      return res.status(400).json({ message: "Task ID is required" });
-    }
-
-    const isObjectId = mongoose.Types.ObjectId.isValid(taskId);
-    const taskObjId = isObjectId ? new mongoose.Types.ObjectId(taskId) : null;
-    const userObjId = mongoose.Types.ObjectId.isValid(currentUserId)
-      ? new mongoose.Types.ObjectId(currentUserId)
-      : currentUserId;
-
-    const userStrId = String(currentUserId);
-    const taskStrId = String(taskId);
-
-    let markedAsRead = 0;
-
-    // 1. Update Notification collection for current user & task using $and to avoid JS object key collision
-    const notifResult = await Notification.updateMany(
-      {
-        $and: [
-          {
-            $or: [
-              { recipient: userObjId },
-              { recipient: userStrId },
-            ],
-          },
-          {
-            $or: [
-              { targetId: taskStrId },
-              ...(taskObjId ? [{ targetId: taskObjId.toString() }] : []),
-            ],
-          },
-          {
-            $or: [
-              { read: { $ne: true } },
-              { isRead: { $ne: true } },
-            ],
-          },
-        ],
-      },
-      {
-        $set: {
-          isRead: true,
-          read: true,
-          readAt: new Date(),
-        },
-      }
-    );
-
-    markedAsRead += notifResult.modifiedCount || 0;
-
-    // 2. Update embedded Task.requests array for current user & task
-    const task = await Task.findOne({
-      $or: [
-        { _id: taskId },
-        ...(taskObjId ? [{ _id: taskObjId }] : []),
-      ],
-    });
+    // 2. Mark in Task.requests array
+    const { data: task } = await supabase.from("tasks").select("*").eq("id", taskId).single();
 
     if (task && Array.isArray(task.requests)) {
-      let requestsModified = false;
-      task.requests.forEach((reqItem) => {
-        const reqSenderId = String(reqItem.requestedBy?._id || reqItem.requestedBy || "");
-        // Only mark as read if current user is the RECEIVER (do not mark sender's own requests)
-        if (reqSenderId !== currentUserIdStr) {
-          if (isSupreme) {
-            if (!reqItem.readBySupreme) {
-              reqItem.readBySupreme = true;
-              requestsModified = true;
-              markedAsRead++;
-            }
-          } else {
-            if (!reqItem.readByNormal) {
-              reqItem.readByNormal = true;
-              requestsModified = true;
-              markedAsRead++;
-            }
-          }
-          reqItem.read = true;
+      let modified = false;
+      const updatedRequests = task.requests.map((r) => {
+        const reqUserId = typeof r.requestedBy === "object" ? r.requestedBy.id || r.requestedBy._id : r.requestedBy;
+        if (String(reqUserId) !== String(currentUserId)) {
+          modified = true;
+          return {
+            ...r,
+            read: true,
+            readBySupreme: isSupreme ? true : r.readBySupreme,
+            readByNormal: !isSupreme ? true : r.readByNormal,
+          };
         }
+        return r;
       });
 
-      if (requestsModified) {
-        await task.save();
+      if (modified) {
+        await supabase.from("tasks").update({ requests: updatedRequests }).eq("id", taskId);
       }
     }
 
-    const unreadAfterNotif = await Notification.countDocuments({
-      recipient: userObjId,
-      $and: [{ read: { $ne: true } }, { isRead: { $ne: true } }],
-    });
+    const { data: refetched } = await supabase.from("tasks").select("*").eq("id", taskId).single();
+    const populated = refetched ? (await formatTaskRecord([refetched]))[0] : null;
 
-    console.log("------------------------------------------");
-    console.log("Current user ID:", currentUserIdStr);
-    console.log("Task ID:", taskId);
-    console.log("Unread notifications before:", unreadBeforeNotif);
-    console.log("Notifications updated:", markedAsRead);
-    console.log("Unread notifications after:", unreadAfterNotif);
-    console.log("------------------------------------------");
-
-    const rawTask = task ? await Task.findById(task._id).lean() : null;
-    const populatedTask = rawTask ? (await populateTaskDetails([rawTask]))[0] : null;
-
-    return res.status(200).json({
-      success: true,
-      markedAsRead,
-      task: populatedTask,
-    });
+    return res.status(200).json({ success: true, taskId, task: populated });
   } catch (err) {
-    console.error("Error marking task notifications as read:", err);
-    return res.status(500).json({ message: "Server error", error: err.message });
+    console.error("Mark task notifications as read error:", err);
+    return res.status(500).json({ message: "Server error" });
   }
 };
 
@@ -532,215 +346,164 @@ export const markRequestsAsRead = markTaskNotificationsAsRead;
 
 export const getTaskCounts = async (req, res) => {
   try {
-    const Task = getTaskModel();
-    const adminId = req.admin._id;
+    const currentUserId = req.admin?.id || req.admin?._id;
 
-    const pendingCount = await Task.countDocuments({
-      assignedTo: adminId,
-      status: "Pending",
-    });
-    const inProgressCount = await Task.countDocuments({
-      assignedTo: adminId,
-      status: "In Progress",
-    });
-    const unseenCount = await Task.countDocuments({
-      assignedTo: adminId,
-      isNew: true,
-    });
+    const { count: pendingCount } = await supabase
+      .from("tasks")
+      .select("*", { count: "exact", head: true })
+      .eq("assigned_to", currentUserId)
+      .eq("status", "Pending");
 
-    res.json({ pendingCount, inProgressCount, unseenCount });
+    const { count: inProgressCount } = await supabase
+      .from("tasks")
+      .select("*", { count: "exact", head: true })
+      .eq("assigned_to", currentUserId)
+      .eq("status", "In Progress");
+
+    const { count: unseenCount } = await supabase
+      .from("tasks")
+      .select("*", { count: "exact", head: true })
+      .eq("assigned_to", currentUserId)
+      .eq("is_new", true);
+
+    res.json({ pendingCount: pendingCount || 0, inProgressCount: inProgressCount || 0, unseenCount: unseenCount || 0 });
   } catch (err) {
-    console.error("==================================");
-    console.error("ERROR MESSAGE:", err.message);
-    console.error("STACK:", err.stack);
-    console.error("FULL ERROR:", err);
-    console.error("==================================");
-
-    return res.status(500).json({
-      success: false,
-      message: err.message,
-      stack: err.stack,
-    });
+    console.error("Get task counts error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
 
 export const getSupremeNotifications = async (req, res) => {
   try {
-    const Task = getTaskModel();
-    const adminId = req.admin._id;
+    const currentUserId = req.admin?.id || req.admin?._id;
 
-    if (req.admin.role !== "Supreme") {
+    if (req.admin?.role !== "Supreme") {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    const rawTasks = await Task.find({
-      "requests.readBySupreme": { $ne: true },
-    }).lean();
+    const { data: tasks } = await supabase.from("tasks").select("*");
+    const formatted = await formatTaskRecord(tasks || []);
 
-    const tasks = await populateTaskDetails(rawTasks);
+    const filtered = formatted
+      .map((t) => {
+        if (Array.isArray(t.requests)) {
+          t.requests = t.requests.filter((r) => {
+            const reqUserId = typeof r.requestedBy === "object" ? r.requestedBy.id || r.requestedBy._id : r.requestedBy;
+            return !r.readBySupreme && String(reqUserId) !== String(currentUserId);
+          });
+        }
+        return t;
+      })
+      .filter((t) => Array.isArray(t.requests) && t.requests.length > 0);
 
-    const filteredTasks = tasks.map((t) => {
-      if (Array.isArray(t.requests)) {
-        t.requests = t.requests.filter((r) => {
-          const reqSenderId = String(r.requestedBy?._id || r.requestedBy || "");
-          const currentUserId = String(adminId);
-          return !r.readBySupreme && reqSenderId !== currentUserId;
-        });
-      }
-      return t;
-    }).filter((t) => Array.isArray(t.requests) && t.requests.length > 0);
-
-    res.json(filteredTasks);
+    res.json(filtered);
   } catch (err) {
-    console.error("Error in getSupremeNotifications:", err);
-    res.status(500).json({ message: "Server error", error: err.message });
+    console.error("Get supreme notifications error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
 
 export const markSupremeRequestsAsRead = async (req, res) => {
   try {
-    const Task = getTaskModel();
-
-    if (req.admin.role !== "Supreme") {
+    if (req.admin?.role !== "Supreme") {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    await Task.updateMany(
-      {},
-      {
-        $set: {
-          "requests.$[].readBySupreme": true,
-          "requests.$[].read": true,
-        },
+    const { data: tasks } = await supabase.from("tasks").select("*");
+
+    for (const t of tasks || []) {
+      if (Array.isArray(t.requests)) {
+        const updated = t.requests.map((r) => ({ ...r, readBySupreme: true, read: true }));
+        await supabase.from("tasks").update({ requests: updated }).eq("id", t.id);
       }
-    );
+    }
 
     res.status(200).json({ message: "All requests marked as read." });
   } catch (err) {
-    console.error("Error marking supreme requests as read:", err);
-    res.status(500).json({ message: "Server error", error: err.message });
-  }
-};
-
-export const markSingleRequestAsRead = async (req, res) => {
-  try {
-    const Task = getTaskModel();
-    const { requestId } = req.params;
-
-    if (!requestId) {
-      return res.status(400).json({ message: "Invalid request ID" });
-    }
-
-    const isObjectId = mongoose.Types.ObjectId.isValid(requestId);
-    const targetObjId = isObjectId ? new mongoose.Types.ObjectId(requestId) : null;
-
-    console.log("Request ID:", requestId);
-    console.log("Is Valid ObjectId:", isObjectId);
-
-    const result = await Task.updateMany(
-      {
-        $or: [
-          { "requests._id": requestId },
-          ...(targetObjId ? [{ "requests._id": targetObjId }] : []),
-        ],
-      },
-      {
-        $set: {
-          "requests.$[elem].readBySupreme": true,
-          "requests.$[elem].readByNormal": true,
-          "requests.$[elem].read": true,
-        },
-      },
-      {
-        arrayFilters: [
-          {
-            $or: [
-              { "elem._id": requestId },
-              ...(targetObjId ? [{ "elem._id": targetObjId }] : []),
-            ],
-          },
-        ],
-      }
-    );
-
-    console.log("Matched:", result.matchedCount);
-    console.log("Modified:", result.modifiedCount);
-
-    if (result.matchedCount === 0) {
-      console.warn("No task request matched for ID:", requestId);
-      return res.status(404).json({ message: "Task request not found" });
-    }
-
-    res.status(200).json({
-      success: true,
-      message: "Request marked as read.",
-      matchedCount: result.matchedCount,
-      modifiedCount: result.modifiedCount,
-    });
-  } catch (err) {
-    console.error("Error marking single request as read:", err);
-    res.status(500).json({ message: "Server error", error: err.message });
+    console.error("Mark supreme requests as read error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
 
 export const getNormalNotifications = async (req, res) => {
   try {
-    const Task = getTaskModel();
-    const adminId = req.admin._id;
+    const currentUserId = req.admin?.id || req.admin?._id;
 
-    const rawTasks = await Task.find({
-      $or: [
-        { assignedTo: adminId },
-        { assignedTo: String(adminId) },
-        { assignedBy: adminId },
-        { assignedBy: String(adminId) }
-      ],
-      "requests.readByNormal": { $ne: true },
-    }).lean();
+    const { data: tasks } = await supabase
+      .from("tasks")
+      .select("*")
+      .or(`assigned_to.eq.${currentUserId},assigned_by.eq.${currentUserId}`);
 
-    const tasks = await populateTaskDetails(rawTasks);
+    const formatted = await formatTaskRecord(tasks || []);
 
-    const filteredTasks = tasks.map((t) => {
-      if (Array.isArray(t.requests)) {
-        t.requests = t.requests.filter((r) => {
-          const reqSenderId = String(r.requestedBy?._id || r.requestedBy || "");
-          const currentUserId = String(adminId);
-          return !r.readByNormal && reqSenderId !== currentUserId;
-        });
-      }
-      return t;
-    }).filter((t) => Array.isArray(t.requests) && t.requests.length > 0);
+    const filtered = formatted
+      .map((t) => {
+        if (Array.isArray(t.requests)) {
+          t.requests = t.requests.filter((r) => {
+            const reqUserId = typeof r.requestedBy === "object" ? r.requestedBy.id || r.requestedBy._id : r.requestedBy;
+            return !r.readByNormal && String(reqUserId) !== String(currentUserId);
+          });
+        }
+        return t;
+      })
+      .filter((t) => Array.isArray(t.requests) && t.requests.length > 0);
 
-    res.json(filteredTasks);
+    res.json(filtered);
   } catch (err) {
-    console.error("Error in getNormalNotifications:", err);
-    res.status(500).json({ message: "Server error", error: err.message });
+    console.error("Get normal notifications error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
 
 export const markNormalRequestsAsRead = async (req, res) => {
   try {
-    const Task = getTaskModel();
-    const adminId = req.admin._id;
+    const currentUserId = req.admin?.id || req.admin?._id;
 
-    await Task.updateMany(
-      {
-        $or: [
-          { assignedTo: adminId },
-          { assignedTo: String(adminId) }
-        ],
-      },
-      {
-        $set: {
-          "requests.$[].readByNormal": true,
-          "requests.$[].read": true,
-        },
+    const { data: tasks } = await supabase
+      .from("tasks")
+      .select("*")
+      .or(`assigned_to.eq.${currentUserId},assigned_by.eq.${currentUserId}`);
+
+    for (const t of tasks || []) {
+      if (Array.isArray(t.requests)) {
+        const updated = t.requests.map((r) => ({ ...r, readByNormal: true, read: true }));
+        await supabase.from("tasks").update({ requests: updated }).eq("id", t.id);
       }
-    );
+    }
 
     res.status(200).json({ message: "All normal requests marked as read." });
   } catch (err) {
-    console.error("Error marking normal requests as read:", err);
-    res.status(500).json({ message: "Server error", error: err.message });
+    console.error("Mark normal requests as read error:", err);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
+export const markSingleRequestAsRead = async (req, res) => {
+  try {
+    const { requestId } = req.params;
+
+    const { data: tasks } = await supabase.from("tasks").select("*");
+
+    for (const t of tasks || []) {
+      if (Array.isArray(t.requests)) {
+        let modified = false;
+        const updated = t.requests.map((r) => {
+          if (String(r._id || r.id) === String(requestId)) {
+            modified = true;
+            return { ...r, read: true, readBySupreme: true, readByNormal: true };
+          }
+          return r;
+        });
+
+        if (modified) {
+          await supabase.from("tasks").update({ requests: updated }).eq("id", t.id);
+        }
+      }
+    }
+
+    res.status(200).json({ message: "Request marked as read." });
+  } catch (err) {
+    console.error("Mark single request error:", err);
+    res.status(500).json({ message: "Server error" });
   }
 };
