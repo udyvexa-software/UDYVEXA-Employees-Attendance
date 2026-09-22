@@ -1,203 +1,188 @@
-import { getNotificationModel } from '../models/Notification.js';
-import { getTaskModel } from '../models/Task.js';
+// controllers/notificationController.js
+import { supabase } from "../config/supabaseClient.js";
 
-/**
- * Internal helper to create notifications safely
- * Prevents self-notifications (sender === recipient) and duplicate spam
- */
+const formatNotification = (n) => {
+  if (!n) return null;
+  const senderInfo = typeof n.sender === "object" ? n.sender : null;
+  return {
+    _id: n.id,
+    id: n.id,
+    title: n.title,
+    message: n.message,
+    type: n.type || "general",
+    sender: senderInfo
+      ? { _id: senderInfo.id, id: senderInfo.id, name: senderInfo.name, email: senderInfo.email, profilePicture: senderInfo.profile_picture || "" }
+      : n.sender_id,
+    recipient: n.recipient_id,
+    targetTab: n.target_tab || n.targetTab || "attendance",
+    targetId: n.target_id || n.targetId || "",
+    isRead: n.is_read ?? n.isRead ?? false,
+    read: n.read ?? false,
+    readAt: n.read_at || n.readAt,
+    createdAt: n.created_at || n.createdAt,
+    updatedAt: n.updated_at || n.updatedAt,
+  };
+};
+
 export const createNotificationHelper = async ({
-    title,
-    message,
-    type = 'general',
-    sender = null,
-    recipient,
-    targetTab = 'attendance',
-    targetId = null,
+  title,
+  message,
+  type = "general",
+  sender = null,
+  recipient,
+  targetTab = "attendance",
+  targetId = null,
 }) => {
-    if (!recipient) return null;
+  if (!recipient) return null;
 
-    const senderId = sender ? String(sender) : null;
-    const receiverId = String(recipient);
+  const senderId = sender ? String(sender) : null;
+  const receiverId = String(recipient);
 
-    // Issue 6: Prevent Self Notifications (sender == receiver)
-    if (senderId && senderId === receiverId) {
-        console.log("Self-notification blocked (sender == receiver)");
-        return null;
-    }
+  if (senderId && senderId === receiverId) {
+    console.log("Self-notification blocked (sender == receiver)");
+    return null;
+  }
 
-    const Notification = getNotificationModel();
+  const tenSecondsAgo = new Date(Date.now() - 10000).toISOString();
+  const { data: existingDuplicate } = await supabase
+    .from("notifications")
+    .select("*")
+    .eq("recipient_id", receiverId)
+    .eq("type", type)
+    .gte("created_at", tenSecondsAgo)
+    .maybeSingle();
 
-    // Issue 5: Duplicate Notification Prevention (same sender, receiver, type, targetId in last 10s)
-    const tenSecondsAgo = new Date(Date.now() - 10000);
-    const existingDuplicate = await Notification.findOne({
-        recipient,
-        sender,
-        type,
-        targetId,
-        createdAt: { $gte: tenSecondsAgo },
-    });
+  if (existingDuplicate) {
+    console.log("Duplicate notification blocked within time window");
+    return formatNotification(existingDuplicate);
+  }
 
-    if (existingDuplicate) {
-        console.log("Duplicate notification blocked within time window");
-        return existingDuplicate;
-    }
-
-    const notification = new Notification({
+  const { data: notification, error } = await supabase
+    .from("notifications")
+    .insert([
+      {
         title,
         message,
         type,
-        sender,
-        recipient,
-        targetTab,
-        targetId,
-        isRead: false,
+        sender_id: senderId,
+        recipient_id: receiverId,
+        target_tab: targetTab,
+        target_id: targetId ? String(targetId) : "",
+        is_read: false,
         read: false,
-        readAt: null,
-    });
+      },
+    ])
+    .select("*, sender:admins!notifications_sender_id_fkey(id, name, email, profile_picture)")
+    .single();
 
-    await notification.save();
-    console.log("Notification Created:", notification._id);
-    return notification;
+  if (error) {
+    console.error("Error creating notification:", error);
+    return null;
+  }
+
+  console.log("Notification Created:", notification.id);
+  return formatNotification(notification);
 };
 
-// @desc    Get notifications for the logged-in admin
-// @route   GET /api/notifications
-// @access  Private
 export const getNotifications = async (req, res) => {
-    try {
-        const Notification = getNotificationModel();
-        const showAll = req.query.all === "true";
+  try {
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const showAll = req.query.all === "true";
 
-        const query = { recipient: req.admin._id };
-        if (!showAll) {
-            query.isRead = false;
-            query.read = { $ne: true };
-        }
+    let query = supabase
+      .from("notifications")
+      .select("*, sender:admins!notifications_sender_id_fkey(id, name, email, profile_picture)")
+      .eq("recipient_id", currentUserId);
 
-        const notifications = await Notification.find(query)
-            .populate("sender", "name email profilePicture")
-            .sort({ createdAt: -1 })
-            .limit(50);
-
-        const unreadCount = await Notification.countDocuments({
-            recipient: req.admin._id,
-            isRead: false,
-            read: { $ne: true },
-        });
-
-
-        res.status(200).json(notifications);
-    } catch (error) {
-        console.error("Error fetching notifications:", error);
-        res.status(500).json({ message: 'Server error', error: error.message });
+    if (!showAll) {
+      query = query.eq("is_read", false);
     }
+
+    const { data: notifications, error } = await query
+      .order("created_at", { ascending: false })
+      .limit(50);
+
+    if (error) throw error;
+
+    res.status(200).json((notifications || []).map(formatNotification));
+  } catch (error) {
+    console.error("Error fetching notifications:", error);
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
 };
 
-// @desc    Get total unread notification count for the logged-in admin
-// @route   GET /api/notifications/unread-count or /api/notifications/count
-// @access  Private
 export const getUnreadCount = async (req, res) => {
-    try {
-        const Notification = getNotificationModel();
-        const Task = getTaskModel();
-        const adminId = req.admin._id;
-        const isSupreme = req.admin.role === "Supreme";
+  try {
+    const currentUserId = req.admin?.id || req.admin?._id;
 
-        // Count unread general notifications
-        const generalUnread = await Notification.countDocuments({
-            recipient: adminId,
-            isRead: false,
-            read: { $ne: true },
-        });
+    const { count: generalUnread } = await supabase
+      .from("notifications")
+      .select("*", { count: "exact", head: true })
+      .eq("recipient_id", currentUserId)
+      .eq("is_read", false);
 
-        // Count unread task requests
-        let taskUnread = 0;
-        if (isSupreme) {
-            const rawTasks = await Task.find({
-                assignedBy: adminId,
-                "requests.readBySupreme": false,
-            }).lean();
-            taskUnread = rawTasks.reduce((acc, t) => {
-                const unreadReqs = Array.isArray(t.requests)
-                    ? t.requests.filter((r) => !r.readBySupreme)
-                    : [];
-                return acc + unreadReqs.length;
-            }, 0);
-        } else {
-            const rawTasks = await Task.find({
-                assignedTo: adminId,
-                "requests.readByNormal": false,
-            }).lean();
-            taskUnread = rawTasks.reduce((acc, t) => {
-                const unreadReqs = Array.isArray(t.requests)
-                    ? t.requests.filter((r) => !r.readByNormal)
-                    : [];
-                return acc + unreadReqs.length;
-            }, 0);
-        }
-
-        const unreadCount = generalUnread + taskUnread;
-
-  
-        res.status(200).json({ unreadCount });
-    } catch (error) {
-        console.error("Error fetching notification count:", error);
-        res.status(500).json({ message: 'Server error', error: error.message });
-    }
+    res.status(200).json({ unreadCount: generalUnread || 0 });
+  } catch (error) {
+    console.error("Error fetching notification count:", error);
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
 };
 
-// @desc    Mark a single notification as read
-// @route   PATCH /api/notifications/:id/read or PUT /api/notifications/:id/read
-// @access  Private
 export const markAsRead = async (req, res) => {
-    try {
-        const notificationId = req.params.id;
-        const Notification = getNotificationModel();
-        const notification = await Notification.findById(notificationId);
+  try {
+    const notificationId = req.params.id;
+    const currentUserId = req.admin?.id || req.admin?._id;
 
-        if (!notification) {
-            return res.status(404).json({ message: 'Notification not found' });
-        }
+    const { data: notification, error: fetchErr } = await supabase
+      .from("notifications")
+      .select("*")
+      .eq("id", notificationId)
+      .single();
 
-        if (notification.recipient.toString() !== req.admin._id.toString()) {
-            return res.status(403).json({ message: 'Forbidden: Unauthorized access to notification' });
-        }
-
-        notification.isRead = true;
-        notification.read = true;
-        notification.readAt = new Date();
-        await notification.save();
-
-        const unreadCount = await Notification.countDocuments({
-            recipient: req.admin._id,
-            isRead: false,
-            read: { $ne: true },
-        });
-
-
-        res.status(200).json(notification);
-    } catch (error) {
-        console.error("Error marking notification as read:", error);
-        res.status(500).json({ message: 'Server error', error: error.message });
+    if (fetchErr || !notification) {
+      return res.status(404).json({ message: "Notification not found" });
     }
+
+    if (String(notification.recipient_id) !== String(currentUserId)) {
+      return res.status(403).json({ message: "Forbidden: Unauthorized access to notification" });
+    }
+
+    const { data: updated, error: updateErr } = await supabase
+      .from("notifications")
+      .update({
+        is_read: true,
+        read: true,
+        read_at: new Date().toISOString(),
+      })
+      .eq("id", notificationId)
+      .select("*, sender:admins!notifications_sender_id_fkey(id, name, email, profile_picture)")
+      .single();
+
+    if (updateErr) throw updateErr;
+
+    res.status(200).json(formatNotification(updated));
+  } catch (error) {
+    console.error("Error marking notification as read:", error);
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
 };
 
-// @desc    Mark all notifications for logged-in admin as read
-// @route   PATCH /api/notifications/read-all or PUT /api/notifications/read-all
-// @access  Private
 export const markAllAsRead = async (req, res) => {
-    try {
-        const Notification = getNotificationModel();
-        await Notification.updateMany(
-            { recipient: req.admin._id },
-            { $set: { isRead: true, read: true, readAt: new Date() } }
-        );
+  try {
+    const currentUserId = req.admin?.id || req.admin?._id;
 
-        const unreadCount = 0;
-      
-        res.status(200).json({ message: "All notifications marked as read" });
-    } catch (error) {
-        console.error("Error marking all notifications as read:", error);
-        res.status(500).json({ message: 'Server error', error: error.message });
-    }
+    await supabase
+      .from("notifications")
+      .update({
+        is_read: true,
+        read: true,
+        read_at: new Date().toISOString(),
+      })
+      .eq("recipient_id", currentUserId);
+
+    res.status(200).json({ message: "All notifications marked as read" });
+  } catch (error) {
+    console.error("Error marking all notifications as read:", error);
+    res.status(500).json({ message: "Server error", error: error.message });
+  }
 };

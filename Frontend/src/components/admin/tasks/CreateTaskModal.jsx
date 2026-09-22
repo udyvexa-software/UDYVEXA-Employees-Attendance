@@ -23,12 +23,20 @@ const CreateTaskModal = ({
       try {
         const endpoint = admin?.role === "Supreme" ? "/admin/all" : "/admin/subordinates";
         const res = await axios.get(endpoint);
-        setAdmins(
-          res.data.data.map((a) => ({
-            value: a._id,
-            label: a.name,
-          }))
-        );
+        const list = Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? res.data : [];
+        const seen = new Set();
+        const options = [];
+        list.forEach((a) => {
+          const adminId = String(a._id || a.id || "").trim();
+          if (adminId && !seen.has(adminId)) {
+            seen.add(adminId);
+            options.push({
+              value: adminId,
+              label: a.name,
+            });
+          }
+        });
+        setAdmins(options);
       } catch (err) {
         console.error("Failed to fetch admins", err);
       }

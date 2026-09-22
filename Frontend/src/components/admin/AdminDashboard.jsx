@@ -154,7 +154,7 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100">
+    <div className="min-h-screen bg-slate-100 overflow-x-hidden w-full max-w-full">
       <Sidebar
         activeTab={activeTab}
         onChangeTab={handleTabChange}
@@ -169,10 +169,10 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
         newTaskCount={newTaskCount}
       />
       <div
-        className={`relative transition-all duration-300 ease-in-out ml-0 ${
+        className={`relative transition-all duration-300 ease-in-out ml-0 w-full max-w-full overflow-x-hidden min-h-screen ${
           isDesktopSidebarCollapsed
-            ? "md:ml-20"
-            : "md:ml-64"
+            ? "md:ml-20 md:w-[calc(100%-5rem)]"
+            : "md:ml-64 md:w-[calc(100%-16rem)]"
         }`}
       >
         <Topbar
@@ -188,7 +188,7 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
           role={admin.role}
           setSelectedTask={setSelectedTask}
         />
-        <main className="p-4 md:p-6">
+        <main className="p-3 sm:p-4 md:p-6 w-full max-w-full overflow-x-hidden">
           {activeTab === "no-access" ? (
             <NoAccess />
           ) : (

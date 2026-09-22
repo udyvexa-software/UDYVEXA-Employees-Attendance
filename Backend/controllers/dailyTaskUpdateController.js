@@ -1,44 +1,69 @@
-import { getDailyTaskUpdateModel } from "../models/DailyTaskUpdate.js";
-import { getAdminModels } from "../models/Admin.js";
+import { supabase } from "../config/supabaseClient.js";
 import { generateExcel } from "../utils/excelExportHelper.js";
+
+const formatDailyUpdate = (u) => {
+  if (!u) return null;
+  const adminInfo = typeof u.admin === "object" ? u.admin : null;
+
+  let details = {};
+  if (u.summary && typeof u.summary === "string") {
+    try {
+      if (u.summary.trim().startsWith("{")) {
+        details = JSON.parse(u.summary);
+      }
+    } catch (e) {
+      // Not JSON
+    }
+  }
+
+  const assignedBy = details.assignedBy || u.assigned_by || u.assignedBy || "Admin";
+  const taskDetails = details.taskDetails || u.task_details || u.taskDetails || u.summary || "";
+  const comments = details.comments || u.comments || "";
+
+  return {
+    _id: u.id,
+    id: u.id,
+    adminId: adminInfo ? { _id: adminInfo.id, id: adminInfo.id, name: adminInfo.name } : { _id: u.user_id, id: u.user_id, name: "User" },
+    date: u.date,
+    assignedBy,
+    taskDetails,
+    summary: taskDetails,
+    comments,
+    createdBy: u.user_id,
+    createdAt: u.created_at,
+    updatedAt: u.updated_at,
+  };
+};
 
 export const createDailyUpdate = async (req, res) => {
   try {
-    const DailyTaskUpdate = getDailyTaskUpdateModel();
-    const { date, assignedBy, taskDetails, comments } = req.body;
-    const adminId = req.admin._id;
+    const { date, assignedBy, taskDetails, comments, summary } = req.body;
+    const adminId = req.admin?.id || req.admin?._id;
 
-    // Prevent duplicate entries for the same day for a normal admin
-    if (req.admin.role !== "Supreme") {
-      const startOfDay = new Date(date);
-      startOfDay.setHours(0, 0, 0, 0);
-      const endOfDay = new Date(date);
-      endOfDay.setHours(23, 59, 59, 999);
-
-      const existingUpdate = await DailyTaskUpdate.findOne({
-        adminId,
-        date: { $gte: startOfDay, $lte: endOfDay },
-      });
-
-      if (existingUpdate) {
-        return res.status(409).json({
-          message: "You have already submitted an update for this day. You can edit the existing one.",
-        });
-      }
-    }
-
-    const dailyUpdate = new DailyTaskUpdate({
-      adminId,
-      date,
-      assignedBy,
-      taskDetails,
-      comments,
-      createdBy: adminId,
+    const taskText = taskDetails || summary || "";
+    const payloadSummary = JSON.stringify({
+      assignedBy: assignedBy || "Admin",
+      taskDetails: taskText,
+      comments: comments || "",
     });
 
-    await dailyUpdate.save();
-    const populatedUpdate = await DailyTaskUpdate.findById(dailyUpdate._id).populate("adminId", "name");
-    res.status(201).json(populatedUpdate);
+    const { data: created, error } = await supabase
+      .from("daily_task_updates")
+      .insert([
+        {
+          user_id: adminId,
+          summary: payloadSummary,
+          date: date ? new Date(date).toISOString() : new Date().toISOString(),
+        },
+      ])
+      .select("*, admin:admins(id, name)")
+      .single();
+
+    if (error) {
+      return res.status(500).json({ message: error.message });
+    }
+
+    res.status(201).json(formatDailyUpdate(created));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -46,13 +71,16 @@ export const createDailyUpdate = async (req, res) => {
 
 export const getDailyUpdates = async (req, res) => {
   try {
-    const DailyTaskUpdate = getDailyTaskUpdateModel();
-    const adminId = req.admin._id;
+    const adminId = req.admin?.id || req.admin?._id;
 
-    const updates = await DailyTaskUpdate.find({ adminId })
-      .sort({ date: -1, createdAt: -1 })
-      .populate("adminId", "name");
-    res.json(updates);
+    const { data: updates, error } = await supabase
+      .from("daily_task_updates")
+      .select("*, admin:admins(id, name)")
+      .eq("user_id", adminId)
+      .order("date", { ascending: false });
+
+    if (error) throw error;
+    res.json((updates || []).map(formatDailyUpdate));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -60,25 +88,24 @@ export const getDailyUpdates = async (req, res) => {
 
 export const getAllDailyUpdates = async (req, res) => {
   try {
-    if (req.admin.role !== "Supreme") {
+    if (req.admin?.role !== "Supreme") {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    const DailyTaskUpdate = getDailyTaskUpdateModel();
     const { adminId, startDate, endDate } = req.query;
+    let query = supabase.from("daily_task_updates").select("*, admin:admins(id, name)");
 
-    let filter = {};
     if (adminId) {
-      filter.adminId = adminId;
+      query = query.eq("user_id", adminId);
     }
     if (startDate && endDate) {
-      filter.date = { $gte: new Date(startDate), $lte: new Date(endDate) };
+      query = query.gte("date", new Date(startDate).toISOString()).lte("date", new Date(endDate).toISOString());
     }
 
-    const updates = await DailyTaskUpdate.find(filter)
-      .sort({ date: -1, createdAt: -1 })
-      .populate("adminId", "name");
-    res.json(updates);
+    const { data: updates, error } = await query.order("date", { ascending: false });
+    if (error) throw error;
+
+    res.json((updates || []).map(formatDailyUpdate));
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -86,27 +113,53 @@ export const getAllDailyUpdates = async (req, res) => {
 
 export const updateDailyUpdate = async (req, res) => {
   try {
-    const DailyTaskUpdate = getDailyTaskUpdateModel();
     const { id } = req.params;
-    const { assignedBy, taskDetails, comments } = req.body;
-    const adminId = req.admin._id;
+    const { assignedBy, taskDetails, comments, summary } = req.body;
+    const adminId = req.admin?.id || req.admin?._id;
 
-    const update = await DailyTaskUpdate.findById(id);
+    const taskText = taskDetails || summary || "";
+    const payloadSummary = JSON.stringify({
+      assignedBy: assignedBy || "Admin",
+      taskDetails: taskText,
+      comments: comments || "",
+    });
 
-    if (!update) {
-      return res.status(404).json({ message: "Update not found" });
+    const { data: updated, error } = await supabase
+      .from("daily_task_updates")
+      .update({
+        summary: payloadSummary,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id)
+      .eq("user_id", adminId)
+      .select("*, admin:admins(id, name)")
+      .single();
+
+    if (error || !updated) {
+      return res.status(404).json({ message: "Update not found or not authorized" });
     }
 
-    if (update.createdBy.toString() !== adminId.toString()) {
-      return res.status(403).json({ message: "Not authorized" });
+    res.json(formatDailyUpdate(updated));
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+export const deleteDailyUpdate = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const adminId = req.admin?.id || req.admin?._id;
+    const isSupreme = req.admin?.role === "Supreme";
+
+    let query = supabase.from("daily_task_updates").delete().eq("id", id);
+    if (!isSupreme) {
+      query = query.eq("user_id", adminId);
     }
 
-    update.assignedBy = assignedBy;
-    update.taskDetails = taskDetails;
-    update.comments = comments;
+    const { error } = await query;
+    if (error) throw error;
 
-    await update.save();
-    res.json(update);
+    res.json({ message: "Daily update deleted successfully" });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -114,31 +167,31 @@ export const updateDailyUpdate = async (req, res) => {
 
 export const exportDailyUpdates = async (req, res) => {
   try {
-    if (req.admin.role !== "Supreme") {
+    if (req.admin?.role !== "Supreme") {
       return res.status(403).json({ message: "Not authorized" });
     }
 
-    const DailyTaskUpdate = getDailyTaskUpdateModel();
     const { adminId, startDate, endDate } = req.query;
 
-    let filter = {};
+    let query = supabase.from("daily_task_updates").select("*, admin:admins(id, name)");
+
     if (adminId) {
-      filter.adminId = adminId;
+      query = query.eq("user_id", adminId);
     }
     if (startDate && endDate) {
-      filter.date = { $gte: new Date(startDate), $lte: new Date(endDate) };
+      query = query.gte("date", new Date(startDate).toISOString()).lte("date", new Date(endDate).toISOString());
     }
 
-    const updates = await DailyTaskUpdate.find(filter)
-      .sort({ date: -1, createdAt: -1 })
-      .populate("adminId", "name");
+    const { data: updates, error } = await query.order("date", { ascending: false });
+    if (error) throw error;
 
-    const data = updates.map((update) => ({
-      Date: new Date(update.date).toLocaleDateString(),
-      Name: update.adminId.name,
-      "Assigned By": update.assignedBy,
-      "Task Details": update.taskDetails,
-      Comments: update.comments,
+    const formattedList = (updates || []).map(formatDailyUpdate);
+    const data = formattedList.map((update) => ({
+      Date: update.date ? new Date(update.date).toLocaleDateString() : "",
+      Name: update.adminId?.name || "User",
+      "Assigned By": update.assignedBy || "",
+      "Task Details": update.taskDetails || "",
+      Comments: update.comments || "",
     }));
 
     const headers = ["Date", "Name", "Assigned By", "Task Details", "Comments"];

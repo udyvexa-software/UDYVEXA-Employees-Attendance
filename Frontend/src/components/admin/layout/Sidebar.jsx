@@ -14,6 +14,7 @@ import {
   Library,
   FileJson,
   CreditCard,
+  X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import Logo from "../../../assets/AspireLogo.webp";
@@ -60,22 +61,20 @@ export default function Sidebar({
       ? navItems
       : navItems.filter((item) => safePermissions[item.id] === true);
 
-  const isCollapsed = isMobile ? !isSidebarOpen : isDesktopSidebarCollapsed;
-
   return (
     <>
       {/* Overlay for mobile when sidebar is open */}
       {isSidebarOpen && (
         <div
-          className="fixed inset-0 bg-black/50 z-40 md:hidden transition-opacity"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-40 md:hidden transition-opacity animate-in fade-in duration-200"
           onClick={toggleSidebar}
         ></div>
       )}
       <aside
-        className={`fixed left-0 top-0 bottom-0 z-50 bg-gradient-to-b from-slate-900 via-indigo-950 to-blue-950 text-white flex flex-col justify-between shadow-xl transition-all duration-300 ease-in-out group ${
+        className={`fixed left-0 top-0 bottom-0 z-50 bg-gradient-to-b from-slate-900 via-indigo-950 to-blue-950 text-white flex flex-col justify-between shadow-2xl transition-all duration-300 ease-in-out group ${
           isSidebarOpen
-            ? "max-md:translate-x-0 max-md:w-64 max-md:opacity-100 max-md:pointer-events-auto"
-            : "max-md:-translate-x-full max-md:w-64 max-md:opacity-0 max-md:pointer-events-none"
+            ? "max-md:translate-x-0 max-md:w-72 max-md:max-w-[85vw] max-md:opacity-100 max-md:pointer-events-auto"
+            : "max-md:-translate-x-full max-md:w-72 max-md:max-w-[85vw] max-md:opacity-0 max-md:pointer-events-none"
         } ${
           isDesktopSidebarCollapsed
             ? "md:w-20 md:hover:w-64"
@@ -85,23 +84,33 @@ export default function Sidebar({
         onMouseLeave={() => !isMobile && setIsDesktopSidebarCollapsed(true)}
       >
         {/* Logo and Heading */}
-        <div className="flex items-center justify-start gap-3 px-4 py-4 border-b border-white/10 overflow-hidden">
-          <div className="w-10 h-10 flex items-center justify-center shrink-0">
-            <img
-              src={Logo}
-              className="w-10 h-10 bg-white rounded-3xl p-1"
-              alt="AspireNext Logo"
-            />
+        <div className="flex items-center justify-between px-4 py-4 border-b border-white/10 overflow-hidden">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 flex items-center justify-center shrink-0">
+              <img
+                src={Logo}
+                className="w-10 h-10 bg-white rounded-3xl p-1"
+                alt="AspireNext Logo"
+              />
+            </div>
+            <h1
+              className={`text-xl font-bold text-white whitespace-nowrap transition-all duration-200 ${
+                isDesktopSidebarCollapsed
+                  ? "hidden group-hover:block max-md:block"
+                  : "block"
+              }`}
+            >
+              AspireNext Admin
+            </h1>
           </div>
-          <h1
-            className={`text-xl font-bold text-white whitespace-nowrap transition-all duration-200 ${
-              isDesktopSidebarCollapsed
-                ? "hidden group-hover:block max-md:block"
-                : "block"
-            }`}
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            className="md:hidden text-white/70 hover:text-white p-1 rounded-lg transition"
+            title="Close Sidebar"
           >
-            AspireNext Admin
-          </h1>
+            <X className="w-6 h-6" />
+          </button>
         </div>
 
         <nav className="flex-1 overflow-y-auto scrollbar-hide mt-4">

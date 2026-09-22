@@ -80,12 +80,12 @@ const FormsSection = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-2 sm:gap-3">
         <button
           onClick={() => setTab("colleges")}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+          className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-sm font-semibold transition ${
             tab === "colleges"
-              ? "bg-indigo-600 text-white shadow"
+              ? "bg-indigo-600 text-white shadow-sm"
               : "bg-slate-100 text-slate-700 hover:bg-slate-200"
           }`}
         >
@@ -93,9 +93,9 @@ const FormsSection = () => {
         </button>
         <button
           onClick={() => setTab("institutes")}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+          className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-sm font-semibold transition ${
             tab === "institutes"
-              ? "bg-indigo-600 text-white shadow"
+              ? "bg-indigo-600 text-white shadow-sm"
               : "bg-slate-100 text-slate-700 hover:bg-slate-200"
           }`}
         >
@@ -103,9 +103,9 @@ const FormsSection = () => {
         </button>
         <button
           onClick={() => setTab("students")}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+          className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-sm font-semibold transition ${
             tab === "students"
-              ? "bg-indigo-600 text-white shadow"
+              ? "bg-indigo-600 text-white shadow-sm"
               : "bg-slate-100 text-slate-700 hover:bg-slate-200"
           }`}
         >
@@ -118,83 +118,139 @@ const FormsSection = () => {
       ) : (
         <motion.div
           key={tab}
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
-          className="bg-white p-6 rounded-2xl shadow-md border"
+          className="bg-white p-4 sm:p-6 rounded-2xl shadow-md border border-slate-200/80 space-y-4"
         >
-          <div className="flex justify-between items-center mb-4">
-            <div className="flex gap-3 items-center">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2 w-full sm:w-auto">
               <RefreshingIndicator refreshing={refreshing} />
-              <Filter className="text-indigo-600 w-5 h-5" />
+              <Filter className="text-indigo-600 w-5 h-5 shrink-0" />
               <select
-                className="border rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-indigo-200 focus:border-indigo-500 outline-none transition-all"
+                className="w-full sm:w-auto border rounded-xl px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-indigo-200 focus:border-indigo-500 outline-none transition-all"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
               >
-                <option>All</option>
-                <option>Elite</option>
-                <option>Premium</option>
-                <option>Pro</option>
+                <option value="All">All Categories</option>
+                <option value="Elite">Elite</option>
+                <option value="Premium">Premium</option>
+                <option value="Pro">Pro</option>
               </select>
             </div>
             <button
               onClick={exportExcel}
-              className="px-3 py-2 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700"
+              className="w-full sm:w-auto px-4 py-2 bg-indigo-600 text-white rounded-xl flex items-center justify-center gap-2 hover:bg-indigo-700 text-sm font-medium transition shadow-xs"
             >
               <FileDown className="w-4 h-4" /> Export Excel
             </button>
           </div>
 
-          {error && <p className="text-red-500">{error}</p>}
+          {error && (
+            <div className="p-4 bg-red-50 text-red-600 rounded-xl text-sm border border-red-200">
+              {error}
+            </div>
+          )}
+
           {!error && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-slate-100">
-                  <tr>
-                    <th className="text-left py-2 px-3">Name</th>
-                    <th className="text-left py-2 px-3">Phone</th>
-                    <th className="text-left py-2 px-3">Qualification</th>
-                    <th className="text-left py-2 px-3">Institute</th>
-                    <th className="text-left py-2 px-3">Course</th>
-                    <th className="text-left py-2 px-3">Category</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {loading && filteredData.length === 0 ? (
+            <>
+              {/* Desktop Table View */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-sm text-left border-collapse">
+                  <thead className="bg-slate-50 text-slate-500 uppercase text-[11px] tracking-wider font-semibold border-b border-slate-200/80">
                     <tr>
-                      <td colSpan="6" className="p-6">
-                        <TableSkeleton columns={6} rows={5} showHeader={false} />
-                      </td>
+                      <th className="py-3 px-4">Name</th>
+                      <th className="py-3 px-4">Phone</th>
+                      <th className="py-3 px-4">Qualification</th>
+                      <th className="py-3 px-4">Institute</th>
+                      <th className="py-3 px-4">Course</th>
+                      <th className="py-3 px-4">Category</th>
                     </tr>
-                  ) : filteredData.length > 0 ? (
-                    filteredData.map((row) => (
-                      <tr
-                        key={row._id}
-                        className="border-b hover:bg-slate-50 transition-colors"
-                      >
-                        <td className="py-2 px-3 font-medium">
-                          {row.formData?.fullName}
-                        </td>
-                        <td className="py-2 px-3">{row.formData?.phone}</td>
-                        <td className="py-2 px-3">{row.formData?.qualification}</td>
-                        <td className="py-2 px-3">{row.formData?.institute}</td>
-                        <td className="py-2 px-3">{row.formData?.course}</td>
-                        <td className="py-2 px-3 text-indigo-600 font-medium">
-                          {row.category}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {loading && filteredData.length === 0 ? (
+                      <tr>
+                        <td colSpan="6" className="p-6">
+                          <TableSkeleton columns={6} rows={5} showHeader={false} />
                         </td>
                       </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan="6" className="p-8 text-center text-slate-500">
-                        No records for this selection.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                    ) : filteredData.length > 0 ? (
+                      filteredData.map((row) => (
+                        <tr
+                          key={row._id}
+                          className="hover:bg-slate-50/70 transition-colors"
+                        >
+                          <td className="py-3 px-4 font-semibold text-slate-800">
+                            {row.formData?.fullName || "N/A"}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">{row.formData?.phone || "N/A"}</td>
+                          <td className="py-3 px-4 text-slate-600">{row.formData?.qualification || "N/A"}</td>
+                          <td className="py-3 px-4 text-slate-600">{row.formData?.institute || "N/A"}</td>
+                          <td className="py-3 px-4 text-slate-600">{row.formData?.course || "N/A"}</td>
+                          <td className="py-3 px-4">
+                            <span className="inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                              {row.category || "General"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    ) : (
+                      <tr>
+                        <td colSpan="6" className="p-8 text-center text-slate-500 font-medium">
+                          No records found for this selection.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile Card View */}
+              <div className="block md:hidden space-y-3 pt-2">
+                {loading && filteredData.length === 0 ? (
+                  <TableSkeleton columns={1} rows={4} showHeader={false} />
+                ) : filteredData.length > 0 ? (
+                  filteredData.map((row) => (
+                    <div
+                      key={row._id}
+                      className="p-4 bg-slate-50/80 rounded-xl border border-slate-200/80 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900 text-sm">
+                            {row.formData?.fullName || "N/A"}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {row.formData?.phone || "N/A"}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
+                          {row.category || "General"}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-2 text-xs border-t border-slate-200/60 text-slate-600">
+                        <div>
+                          <span className="text-slate-400 font-medium block uppercase text-[10px]">Qualification</span>
+                          <span className="font-semibold text-slate-800">{row.formData?.qualification || "N/A"}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 font-medium block uppercase text-[10px]">Course</span>
+                          <span className="font-semibold text-slate-800">{row.formData?.course || "N/A"}</span>
+                        </div>
+                        <div className="col-span-2">
+                          <span className="text-slate-400 font-medium block uppercase text-[10px]">Institute</span>
+                          <span className="font-semibold text-slate-800">{row.formData?.institute || "N/A"}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="p-6 text-center text-slate-500 font-medium text-sm">
+                    No records found for this selection.
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </motion.div>
       )}

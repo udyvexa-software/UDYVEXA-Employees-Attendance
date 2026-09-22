@@ -1,129 +1,385 @@
-import { getPayrollMemberModel } from "../models/PayrollMember.js";
-import { getPayslipModel } from "../models/Payslip.js";
-import { getAdminModels } from "../models/Admin.js";
+import { supabase } from "../config/supabaseClient.js";
 
-// Placeholder: Get Admins not already in Payroll
+const formatPayrollMember = (pm) => {
+  if (!pm) return null;
+  const adminInfo = typeof pm.admin === "object" ? pm.admin : null;
+  const allowances = pm.allowances || {};
+  const deductions = pm.deductions || {};
+  const details = allowances.details || pm.details || {};
+
+  const baseSalary = Number(pm.base_salary || pm.baseSalary || pm.basic_salary || pm.basicSalary || 0);
+  const empName = adminInfo?.name || pm.name || pm.admin_name || details.name || "N/A";
+  const empEmail = adminInfo?.email || pm.email || pm.admin_email || details.email || "N/A";
+
+  return {
+    _id: pm.id,
+    id: pm.id,
+    adminId: adminInfo
+      ? { _id: adminInfo.id, id: adminInfo.id, name: adminInfo.name, email: adminInfo.email }
+      : { _id: pm.admin_id, id: pm.admin_id, name: empName, email: empEmail },
+    name: empName,
+    email: empEmail,
+    baseSalary: baseSalary,
+    basicSalary: baseSalary,
+    employeeCode: pm.employee_code || details.employeeCode || pm.employeeCode || "",
+    pan: pm.pan || details.pan || "",
+    uan: pm.uan || details.uan || "",
+    doj: pm.doj || details.doj || "",
+    gender: pm.gender || details.gender || "Male",
+    bank: pm.bank || details.bank || "",
+    accountNumber: pm.account_number || details.accountNumber || pm.accountNumber || "",
+    houseRentAllowance: Number(allowances.houseRentAllowance || allowances.hra || 0),
+    employeePF: Number(deductions.employeePF || deductions.pf || 0),
+    professionalTax: Number(deductions.professionalTax || deductions.pt || 0),
+    incomeTax: Number(deductions.incomeTax || deductions.it || 0),
+    allowances: allowances,
+    deductions: deductions,
+    details: details,
+    netSalary: Number(pm.net_salary || pm.netSalary || 0),
+    payslips: pm.payslips || [],
+    createdAt: pm.created_at,
+    updatedAt: pm.updated_at,
+  };
+};
+
 export const getAdminsNotInPayroll = async (req, res) => {
-    try {
-        const { Admin } = getAdminModels();
-        const PayrollMember = getPayrollMemberModel();
+  try {
+    const { data: allAdmins } = await supabase.from("admins").select("id, name, email");
+    const { data: payrollMembers } = await supabase.from("payroll_members").select("admin_id");
 
-        const allAdmins = await Admin.find({}, 'name email');
-        const payrollMembers = await PayrollMember.find({}, 'adminId');
+    const inPayrollSet = new Set((payrollMembers || []).map((pm) => pm.admin_id));
+    const notInPayroll = (allAdmins || []).filter((a) => !inPayrollSet.has(a.id)).map((a) => ({
+      _id: a.id,
+      id: a.id,
+      name: a.name,
+      email: a.email,
+    }));
 
-        const payrollAdminIds = new Set(payrollMembers.map(pm => pm.adminId.toString()));
-
-        const adminsNotInPayroll = allAdmins.filter(admin => !payrollAdminIds.has(admin._id.toString()));
-
-        res.json(adminsNotInPayroll);
-    } catch (error) {
-        console.error("Error fetching admins not in payroll:", error);
-        res.status(500).json({ message: "Server error" });
-    }
+    res.json(notInPayroll);
+  } catch (error) {
+    console.error("Error fetching admins not in payroll:", error);
+    res.status(500).json({ message: "Server error" });
+  }
 };
 
-// Placeholder: Add a new Payroll Member
 export const addPayrollMember = async (req, res) => {
-    try {
-        const PayrollMember = getPayrollMemberModel();
-        const { adminId } = req.body;
+  try {
+    const {
+      adminId,
+      baseSalary,
+      basicSalary,
+      allowances,
+      deductions,
+      netSalary,
+      employeeCode,
+      pan,
+      uan,
+      doj,
+      gender,
+      bank,
+      accountNumber,
+      houseRentAllowance,
+      employeePF,
+      professionalTax,
+      incomeTax,
+      name,
+    } = req.body;
 
-        const existingMember = await PayrollMember.findOne({ adminId });
-        if (existingMember) {
-            return res.status(409).json({ message: "This admin is already a payroll member." });
-        }
+    const { data: existing } = await supabase
+      .from("payroll_members")
+      .select("id")
+      .eq("admin_id", adminId)
+      .maybeSingle();
 
-        const newMember = new PayrollMember(req.body);
-        await newMember.save();
-
-        res.status(201).json(newMember);
-    } catch (error) {
-        console.error("Error adding payroll member:", error);
-        res.status(500).json({ message: "Server error" });
+    if (existing) {
+      return res.status(409).json({ message: "This admin is already a payroll member." });
     }
+
+    const salaryVal = Number(basicSalary ?? baseSalary ?? 0);
+
+    const detailsObj = {
+      employeeCode: employeeCode || "",
+      pan: pan || "",
+      uan: uan || "",
+      doj: doj || "",
+      gender: gender || "Male",
+      bank: bank || "",
+      accountNumber: accountNumber || "",
+      name: name || "",
+    };
+
+    const mergedAllowances = {
+      ...(typeof allowances === "object" ? allowances : {}),
+      houseRentAllowance: Number(houseRentAllowance || allowances?.houseRentAllowance || 0),
+      details: detailsObj,
+    };
+
+    const mergedDeductions = deductions || {
+      employeePF: Number(employeePF || 0),
+      professionalTax: Number(professionalTax || 0),
+      incomeTax: Number(incomeTax || 0),
+    };
+
+    const { data: created, error } = await supabase
+      .from("payroll_members")
+      .insert([
+        {
+          admin_id: adminId,
+          base_salary: salaryVal,
+          allowances: mergedAllowances,
+          deductions: mergedDeductions,
+          net_salary: Number(netSalary || salaryVal),
+          payslips: [],
+        },
+      ])
+      .select("*, admin:admins(id, name, email)")
+      .single();
+
+    if (error) throw error;
+    res.status(201).json(formatPayrollMember(created));
+  } catch (error) {
+    console.error("Error adding payroll member:", error);
+    res.status(500).json({ message: error.message || "Server error" });
+  }
 };
 
-// Placeholder: Get all Payroll Members
 export const getPayrollMembers = async (req, res) => {
-    try {
-        const PayrollMember = getPayrollMemberModel();
-        const members = await PayrollMember.find().populate('adminId', 'name email');
-        res.json(members);
-    } catch (error) {
-        console.error("Error fetching payroll members:", error);
-        res.status(500).json({ message: "Server error" });
+  try {
+    const { data: members, error } = await supabase
+      .from("payroll_members")
+      .select("*, admin:admins(id, name, email)")
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    // Admin lookup fallback for any records where admin relation is null
+    const missingAdminIds = Array.from(
+      new Set(
+        (members || [])
+          .filter((pm) => !pm.admin && pm.admin_id)
+          .map((pm) => pm.admin_id)
+      )
+    );
+
+    let adminMap = {};
+    if (missingAdminIds.length > 0) {
+      try {
+        const { data: adminsData } = await supabase
+          .from("admins")
+          .select("id, name, email")
+          .in("id", missingAdminIds);
+
+        (adminsData || []).forEach((adm) => {
+          adminMap[adm.id] = adm;
+        });
+      } catch (admErr) {
+        console.error("Error fetching admin lookup for payroll members:", admErr);
+      }
     }
+
+    const formattedMembers = (members || []).map((pm) => {
+      const copy = { ...pm };
+      if (!copy.admin && adminMap[copy.admin_id]) {
+        copy.admin = adminMap[copy.admin_id];
+      }
+      return formatPayrollMember(copy);
+    });
+
+    res.json(formattedMembers);
+  } catch (error) {
+    console.error("Error fetching payroll members:", error);
+    res.status(500).json({ message: error.message || "Server error" });
+  }
 };
 
-// Placeholder: Update a Payroll Member
 export const updatePayrollMember = async (req, res) => {
-    try {
-        const PayrollMember = getPayrollMemberModel();
-        const { id } = req.params;
-        const updatedMember = await PayrollMember.findByIdAndUpdate(id, req.body, { new: true });
-        if (!updatedMember) {
-            return res.status(404).json({ message: "Payroll member not found." });
-        }
-        res.json(updatedMember);
-    } catch (error) {
-        console.error("Error updating payroll member:", error);
-        res.status(500).json({ message: "Server error" });
+  try {
+    const { id } = req.params;
+    const {
+      baseSalary,
+      basicSalary,
+      allowances,
+      deductions,
+      netSalary,
+      payslips,
+      employeeCode,
+      pan,
+      uan,
+      doj,
+      gender,
+      bank,
+      accountNumber,
+      houseRentAllowance,
+      employeePF,
+      professionalTax,
+      incomeTax,
+    } = req.body;
+
+    const salaryVal = Number(basicSalary ?? baseSalary ?? 0);
+
+    const detailsObj = {
+      employeeCode: employeeCode || "",
+      pan: pan || "",
+      uan: uan || "",
+      doj: doj || "",
+      gender: gender || "Male",
+      bank: bank || "",
+      accountNumber: accountNumber || "",
+    };
+
+    const mergedAllowances = {
+      ...(typeof allowances === "object" ? allowances : {}),
+      houseRentAllowance: Number(houseRentAllowance || allowances?.houseRentAllowance || 0),
+      details: detailsObj,
+    };
+
+    const mergedDeductions = deductions || {
+      employeePF: Number(employeePF || 0),
+      professionalTax: Number(professionalTax || 0),
+      incomeTax: Number(incomeTax || 0),
+    };
+
+    const updatePayload = {
+      base_salary: salaryVal,
+      allowances: mergedAllowances,
+      deductions: mergedDeductions,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (netSalary !== undefined) updatePayload.net_salary = Number(netSalary);
+    if (payslips !== undefined) updatePayload.payslips = payslips;
+
+    const { data: updated, error } = await supabase
+      .from("payroll_members")
+      .update(updatePayload)
+      .eq("id", id)
+      .select("*, admin:admins(id, name, email)")
+      .single();
+
+    if (error || !updated) {
+      return res.status(404).json({ message: "Payroll member not found." });
     }
+    res.json(formatPayrollMember(updated));
+  } catch (error) {
+    console.error("Error updating payroll member:", error);
+    res.status(500).json({ message: "Server error" });
+  }
 };
 
-// Placeholder: Create a new Payslip
+export const deletePayrollMember = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const { data: existing, error: findErr } = await supabase
+      .from("payroll_members")
+      .select("id")
+      .eq("id", id)
+      .single();
+
+    if (findErr || !existing) {
+      return res.status(404).json({ message: "Payroll member not found." });
+    }
+
+    const { error: deleteErr } = await supabase
+      .from("payroll_members")
+      .delete()
+      .eq("id", id);
+
+    if (deleteErr) throw deleteErr;
+
+    res.json({ message: "Payroll member deleted successfully." });
+  } catch (error) {
+    console.error("Error deleting payroll member:", error);
+    res.status(500).json({ message: "Failed to delete payroll member." });
+  }
+};
+
 export const createPayslip = async (req, res) => {
-    try {
-        const Payslip = getPayslipModel();
-        const newPayslip = new Payslip(req.body);
-        await newPayslip.save();
-        res.status(201).json(newPayslip);
-    } catch (error) {
-        console.error("Error creating payslip:", error);
-        res.status(500).json({ message: "Server error" });
+  try {
+    const { payrollMemberId, ...payslipData } = req.body;
+
+    const { data: member } = await supabase
+      .from("payroll_members")
+      .select("*")
+      .eq("id", payrollMemberId)
+      .single();
+
+    if (!member) {
+      return res.status(404).json({ message: "Payroll member not found" });
     }
+
+    const payslips = Array.isArray(member.payslips) ? [...member.payslips] : [];
+    const newPayslip = {
+      _id: Math.random().toString(36).slice(2, 11),
+      ...payslipData,
+      createdAt: new Date().toISOString(),
+    };
+    payslips.push(newPayslip);
+
+    const { data: updated, error } = await supabase
+      .from("payroll_members")
+      .update({ payslips })
+      .eq("id", payrollMemberId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    res.status(201).json(newPayslip);
+  } catch (error) {
+    console.error("Error creating payslip:", error);
+    res.status(500).json({ message: "Server error" });
+  }
 };
 
-// Placeholder: Get all Payslips (for Supreme Admin)
 export const getPayslips = async (req, res) => {
-    try {
-        const Payslip = getPayslipModel();
-        const payslips = await Payslip.find().populate({
-            path: 'payrollMemberId',
-            populate: {
-                path: 'adminId',
-                select: 'name email'
-            }
+  try {
+    const { data: members, error } = await supabase
+      .from("payroll_members")
+      .select("*, admin:admins(id, name, email)");
+
+    if (error) throw error;
+
+    const payslips = [];
+    (members || []).forEach((m) => {
+      const ps = Array.isArray(m.payslips) ? m.payslips : [];
+      ps.forEach((p) => {
+        payslips.push({
+          ...p,
+          payrollMemberId: formatPayrollMember(m),
         });
-        res.json(payslips);
-    } catch (error) {
-        console.error("Error fetching payslips:", error);
-        res.status(500).json({ message: "Server error" });
-    }
+      });
+    });
+
+    res.json(payslips);
+  } catch (error) {
+    console.error("Error fetching payslips:", error);
+    res.status(500).json({ message: "Server error" });
+  }
 };
 
-// Placeholder: Get my Payslips (for Normal Admin)
 export const getMyPayslips = async (req, res) => {
-    try {
-        const PayrollMember = getPayrollMemberModel();
-        const Payslip = getPayslipModel();
-        const adminId = req.admin.id;
+  try {
+    const adminId = req.admin?.id || req.admin?._id;
 
-        const payrollMember = await PayrollMember.findOne({ adminId });
-        if (!payrollMember) {
-            return res.json([]); // Not a payroll member, return empty array
-        }
+    const { data: member } = await supabase
+      .from("payroll_members")
+      .select("*, admin:admins(id, name, email)")
+      .eq("admin_id", adminId)
+      .maybeSingle();
 
-        const payslips = await Payslip.find({ payrollMemberId: payrollMember._id }).populate({
-            path: 'payrollMemberId',
-            populate: {
-                path: 'adminId',
-                select: 'name email'
-            }
-        });
-        res.json(payslips);
-    } catch (error) {
-        console.error("Error fetching my payslips:", error);
-        res.status(500).json({ message: "Server error" });
+    if (!member) {
+      return res.json([]);
     }
+
+    const formattedMember = formatPayrollMember(member);
+    const payslips = (Array.isArray(member.payslips) ? member.payslips : []).map((p) => ({
+      ...p,
+      payrollMemberId: formattedMember,
+    }));
+
+    res.json(payslips);
+  } catch (error) {
+    console.error("Error fetching my payslips:", error);
+    res.status(500).json({ message: "Server error" });
+  }
 };

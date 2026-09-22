@@ -25,7 +25,6 @@ const EditExamModal = ({
     "HEBA",
     "CEBA",
     "MESEBA",
-    "HEBA",
     "HEG",
     "HES",
     "VOCATIONAL",
@@ -136,9 +135,9 @@ const EditExamModal = ({
               <div className="md:col-span-2">
                 <label className="text-xs text-slate-500">Applicable To</label>
                 <div className="flex flex-wrap gap-2 mb-2">
-                  {(editingTestDoc.applicableTo || []).map((option) => (
+                  {(editingTestDoc.applicableTo || []).map((option, idx) => (
                     <div
-                      key={option}
+                      key={`${option}-${idx}`}
                       className="bg-indigo-100 text-indigo-700 text-sm font-medium px-2.5 py-0.5 rounded-full flex items-center"
                     >
                       {option}

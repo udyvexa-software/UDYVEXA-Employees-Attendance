@@ -11,6 +11,7 @@ import {
   Pencil,
   FileDown,
   Filter,
+  MessageSquare,
 } from "lucide-react";
 import CreateTaskModal from "../tasks/CreateTaskModal";
 import RequestModal from "../tasks/RequestModal";
@@ -43,6 +44,14 @@ const statusColors = {
   Completed: "bg-green-100 text-green-800",
 };
 
+const ensureArray = (val) => {
+  if (!val) return [];
+  if (Array.isArray(val)) return val;
+  if (Array.isArray(val.data)) return val.data;
+  if (Array.isArray(val.tasks)) return val.tasks;
+  return [];
+};
+
 const TasksSection = ({
   role,
   admin,
@@ -55,14 +64,14 @@ const TasksSection = ({
   const initialCache = getCache(cacheKey, userKey);
   const hasCache = !!initialCache;
 
-  const [tasks, setTasks] = useState(() => initialCache?.tasks || []);
-  const [createdTasks, setCreatedTasks] = useState(() => initialCache?.createdTasks || []);
-  const [dailyUpdates, setDailyUpdates] = useState(() => initialCache?.dailyUpdates || []);
+  const [tasks, setTasks] = useState(() => ensureArray(initialCache?.tasks));
+  const [createdTasks, setCreatedTasks] = useState(() => ensureArray(initialCache?.createdTasks));
+  const [dailyUpdates, setDailyUpdates] = useState(() => ensureArray(initialCache?.dailyUpdates));
   const [loading, setLoading] = useState(!hasCache);
   const [refreshing, setRefreshing] = useState(hasCache);
-  const [subordinates, setSubordinates] = useState(() => initialCache?.subordinates || []);
+  const [subordinates, setSubordinates] = useState(() => ensureArray(initialCache?.subordinates));
   const [isManager, setIsManager] = useState(() => initialCache?.isManager || false);
-  const [admins, setAdmins] = useState(() => initialCache?.admins || []);
+  const [admins, setAdmins] = useState(() => ensureArray(initialCache?.admins));
   const [userIdToNameMap, setUserIdToNameMap] = useState(() => initialCache?.userIdToNameMap || {});
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -92,9 +101,10 @@ const TasksSection = ({
   const [assignedStatusFilter, setAssignedStatusFilter] = useState("Pending");
 
   const displayAssignedTasks = useMemo(() => {
-    return tasks.filter((task) => {
+    const taskList = ensureArray(tasks);
+    return taskList.filter((task) => {
       if (assignedStatusFilter === "All") return true;
-      return task.status === assignedStatusFilter;
+      return task?.status === assignedStatusFilter;
     });
   }, [tasks, assignedStatusFilter]);
 
@@ -128,24 +138,35 @@ const TasksSection = ({
 
           if (!isMounted) return;
 
-          const allAdmins = [
-            ...(adminsRes.data?.data || []),
-            ...(supremeAdminsRes.data?.data || []),
+          const combinedAdmins = [
+            ...ensureArray(adminsRes.data),
+            ...ensureArray(supremeAdminsRes.data),
           ];
 
-          const userMap = allAdmins.reduce((acc, u) => {
-            acc[u._id] = u.name;
+          // Deduplicate admins by stable unique ID (_id or id)
+          const seenAdminIds = new Set();
+          const uniqueAdmins = [];
+          combinedAdmins.forEach((a) => {
+            const adminId = String(a._id || a.id || "").trim();
+            if (adminId && !seenAdminIds.has(adminId)) {
+              seenAdminIds.add(adminId);
+              uniqueAdmins.push(a);
+            }
+          });
+
+          const userMap = uniqueAdmins.reduce((acc, u) => {
+            acc[u._id || u.id] = u.name;
             return acc;
           }, {});
           setUserIdToNameMap(userMap);
 
-          const adminOptions = allAdmins.map((a) => ({
-            value: a._id,
+          const adminOptions = uniqueAdmins.map((a) => ({
+            value: a._id || a.id,
             label: a.name,
           }));
           const adminList = [{ value: "all", label: "All Staff" }, ...adminOptions];
           setAdmins(adminList);
-          const tasksData = tasksRes.data || [];
+          const tasksData = ensureArray(tasksRes.data);
           setTasks(tasksData);
 
           setCache(
@@ -184,10 +205,10 @@ const TasksSection = ({
 
           if (!isMounted) return;
 
-          const subs = subordinatesRes.data?.data || [];
+          const subs = ensureArray(subordinatesRes.data);
           setSubordinates(subs);
 
-          const allRoles = rolesRes.data?.data || [];
+          const allRoles = ensureArray(rolesRes.data);
           const myRole = allRoles.find((r) => r.name === admin?.role);
           const isManagerRole =
             myRole?.type === "Manager" ||
@@ -196,9 +217,9 @@ const TasksSection = ({
             role === "Supreme";
           setIsManager(isManagerRole);
 
-          const tasksData = Array.isArray(tasksRes.data) ? tasksRes.data : [];
-          const updatesData = Array.isArray(updatesRes.data) ? updatesRes.data : [];
-          const createdData = Array.isArray(createdTasksRes.data) ? createdTasksRes.data : [];
+          const tasksData = ensureArray(tasksRes.data);
+          const updatesData = ensureArray(updatesRes.data);
+          const createdData = ensureArray(createdTasksRes.data);
 
           setTasks(tasksData);
           setDailyUpdates(updatesData);
@@ -253,7 +274,7 @@ const TasksSection = ({
           },
         })
         .then((res) => {
-          setAllDailyUpdates(res.data || []);
+          setAllDailyUpdates(ensureArray(res.data));
         })
         .catch((err) => console.error("Failed to fetch daily updates", err));
     }
@@ -321,14 +342,27 @@ const TasksSection = ({
   const confirmDeleteTask = async () => {
     if (taskToDelete) {
       try {
-        await axios.delete(`/tasks/${taskToDelete._id}`);
-        setTasks(tasks.filter((task) => task._id !== taskToDelete._id));
-        setCreatedTasks(createdTasks.filter((task) => task._id !== taskToDelete._id)); // Remove from createdTasks if applicable
+        await axios.delete(`/tasks/${taskToDelete._id || taskToDelete.id}`);
+        setTasks(tasks.filter((task) => task._id !== taskToDelete._id && task.id !== taskToDelete._id));
+        setCreatedTasks(createdTasks.filter((task) => task._id !== taskToDelete._id && task.id !== taskToDelete._id));
         setIsDeleteModalOpen(false);
         setTaskToDelete(null);
       } catch (err) {
         console.error("Failed to delete task", err);
         alert("Could not delete task.");
+      }
+    }
+  };
+
+  const handleDeleteDailyUpdate = async (updateId) => {
+    if (window.confirm("Are you sure you want to delete this daily update record?")) {
+      try {
+        await axios.delete(`/daily-updates/${updateId}`);
+        setDailyUpdates((prev) => prev.filter((u) => u._id !== updateId && u.id !== updateId));
+        setAllDailyUpdates((prev) => prev.filter((u) => u._id !== updateId && u.id !== updateId));
+      } catch (err) {
+        console.error("Failed to delete daily update", err);
+        alert("Could not delete daily update.");
       }
     }
   };
@@ -480,6 +514,8 @@ const TasksSection = ({
             <tr>
               <th className="p-3 text-left font-semibold">Task Title</th>
               <th className="p-3 text-left font-semibold">Assigned To</th>
+              <th className="p-3 text-left font-semibold">Assigned By</th>
+              <th className="p-3 text-left font-semibold">Comments</th>
               <th className="p-3 text-left font-semibold">Created At</th>
               <th className="p-3 text-left font-semibold">Due Date</th>
               <th className="p-3 text-center font-semibold">Priority</th>
@@ -493,6 +529,8 @@ const TasksSection = ({
                 <tr key={i} className="border-t border-slate-100 animate-pulse">
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-32"></div></td>
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-24"></div></td>
+                  <td className="p-3"><div className="h-4 bg-slate-200 rounded w-24"></div></td>
+                  <td className="p-3"><div className="h-4 bg-slate-200 rounded w-28"></div></td>
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-20"></div></td>
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-20"></div></td>
                   <td className="p-3 text-center"><div className="h-5 bg-slate-200 rounded w-16 mx-auto"></div></td>
@@ -502,19 +540,34 @@ const TasksSection = ({
               ))
             ) : (
               filteredTasks.map((task) => {
-              const unreadRequests = task.requests.filter(
+              const unreadRequests = (task.requests || []).filter(
                 (req) => !req.read
               ).length;
+
+              const assignerName = typeof task.assignedBy === "object" ? task.assignedBy.name : (task.assignedBy || "Supreme Admin");
+              const commentText = task.latestComment || (task.requests && task.requests.length > 0 ? task.requests[task.requests.length - 1]?.message : "No comments");
+
+              const canDelete =
+                role === "Supreme" ||
+                role === "Manager" ||
+                String(task.assignedBy?._id || task.assignedBy?.id) === String(admin?._id || admin?.id);
+
               return (
                 <tr
-                  key={task._id}
+                  key={task._id || task.id}
                   className="border-t border-slate-100 hover:bg-slate-50"
                 >
                   <td className="p-3 font-medium text-slate-800">
                     {task.title}
                   </td>
-                  <td className="p-3 text-slate-600">
+                  <td className="p-3 text-slate-600 font-medium">
                     {task.assignedTo?.name || "N/A"}
+                  </td>
+                  <td className="p-3 text-slate-600 font-medium">
+                    {assignerName}
+                  </td>
+                  <td className="p-3 text-slate-600 max-w-[200px] truncate" title={commentText}>
+                    {commentText}
                   </td>
                   <td className="p-3 text-slate-600">
                     {formatDate(task.createdAt)}
@@ -525,7 +578,7 @@ const TasksSection = ({
                   <td className="p-3 text-center">
                     <span
                       className={`px-3 py-1 text-xs font-semibold rounded-full ${
-                        priorityColors[task.priority]
+                        priorityColors[task.priority] || "bg-slate-100 text-slate-700"
                       }`}
                     >
                       {task.priority}
@@ -534,7 +587,7 @@ const TasksSection = ({
                   <td className="p-3 text-center">
                     <span
                       className={`px-3 py-1 text-xs font-semibold rounded-full ${
-                        statusColors[task.status]
+                        statusColors[task.status] || "bg-slate-100 text-slate-700"
                       }`}
                     >
                       {task.status}
@@ -545,6 +598,7 @@ const TasksSection = ({
                       <button
                         onClick={() => openDetailsModal(task)}
                         className="relative text-blue-500 hover:text-blue-700 p-1"
+                        title="View Details & Comments"
                       >
                         <Eye size={18} />
                         {unreadRequests > 0 && (
@@ -553,10 +607,11 @@ const TasksSection = ({
                           </span>
                         )}
                       </button>
-                      {role === "Supreme" && (
+                      {canDelete && (
                         <button
                           onClick={() => handleDeleteTask(task)}
-                          className="text-red-500 hover:text-red-700 p-1"
+                          className="text-red-500 hover:text-red-700 p-1 transition-colors"
+                          title="Delete Task"
                         >
                           <Trash2 size={18} />
                         </button>
@@ -698,27 +753,37 @@ const TasksSection = ({
                       Task Details
                     </th>
                     <th className="p-3 text-left font-semibold">Comments</th>
+                    <th className="p-3 text-center font-semibold">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {allDailyUpdates.map((update) => (
                     <tr
-                      key={update._id}
+                      key={update._id || update.id}
                       className="border-t border-slate-100 hover:bg-slate-50"
                     >
                       <td className="p-3 text-slate-600">
                         {formatDate(update.date)}
                       </td>
                       <td className="p-3 font-medium text-slate-800">
-                        {update.adminId.name}
+                        {update.adminId?.name || "Staff Member"}
                       </td>
                       <td className="p-3 text-slate-600">
-                        {update.assignedBy}
+                        {update.assignedBy || "Admin"}
                       </td>
                       <td className="p-3 text-slate-600">
                         {update.taskDetails}
                       </td>
-                      <td className="p-3 text-slate-600">{update.comments}</td>
+                      <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
+                      <td className="p-3 text-center">
+                        <button
+                          onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
+                          className="text-red-500 hover:text-red-700 p-1"
+                          title="Delete Record"
+                        >
+                          <Trash2 size={18} />
+                        </button>
+                      </td>
                     </tr>
                   ))}
                   {allDailyUpdates.length === 0 && (
@@ -1002,7 +1067,16 @@ const TasksSection = ({
                         <span>
                           Assigned by:{" "}
                           <span className="font-semibold text-slate-700">
-                            {task.assignedBy?.name || "N/A"}
+                            {task.assignedBy?.name || "Supreme Admin"}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <MessageSquare size={14} />
+                        <span className="truncate max-w-[200px]" title={task.latestComment || "No comments"}>
+                          Comments:{" "}
+                          <span className="font-semibold text-slate-700">
+                            {task.latestComment || "No comments"}
                           </span>
                         </span>
                       </div>
@@ -1030,7 +1104,7 @@ const TasksSection = ({
                   <div className="bg-slate-50/70 p-4 border-t border-slate-200 mt-4 flex justify-between items-center">
                     <span
                       className={`px-3 py-1 text-sm font-semibold rounded-full ${
-                        statusColors[task.status]
+                        statusColors[task.status] || "bg-slate-100 text-slate-700"
                       }`}
                     >
                       {task.status}
@@ -1039,7 +1113,7 @@ const TasksSection = ({
                       <select
                         value={task.status}
                         onChange={(e) =>
-                          handleStatusChange(task._id, e.target.value)
+                          handleStatusChange(task._id || task.id, e.target.value)
                         }
                         className="p-1 border-slate-300 rounded-md text-sm focus:ring-2 focus:ring-indigo-300 bg-white"
                       >
@@ -1053,6 +1127,15 @@ const TasksSection = ({
                       >
                         Make Request
                       </button>
+                      {(role === "Supreme" || role === "Manager" || String(task.assignedBy?._id || task.assignedBy?.id) === String(admin?._id || admin?.id)) && (
+                        <button
+                          onClick={() => handleDeleteTask(task)}
+                          className="text-red-500 hover:text-red-700 p-1.5 rounded-md hover:bg-red-50 transition"
+                          title="Delete Task"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1122,26 +1205,36 @@ const TasksSection = ({
                 <tbody>
                   {dailyUpdates.map((update) => (
                     <tr
-                      key={update._id}
+                      key={update._id || update.id}
                       className="border-t border-slate-100 hover:bg-slate-50"
                     >
                       <td className="p-3 text-slate-600">
                         {formatDate(update.date)}
                       </td>
-                      <td className="p-3 text-slate-600">
-                        {update.assignedBy}
+                      <td className="p-3 text-slate-600 font-medium">
+                        {update.assignedBy || "Admin"}
                       </td>
                       <td className="p-3 font-medium text-slate-800">
                         {update.taskDetails}
                       </td>
-                      <td className="p-3 text-slate-600">{update.comments}</td>
+                      <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
                       <td className="p-3">
-                        <button
-                          onClick={() => openEditUpdateModal(update)}
-                          className="text-slate-500 hover:text-indigo-600"
-                        >
-                          <Pencil size={18} />
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => openEditUpdateModal(update)}
+                            className="text-slate-500 hover:text-indigo-600 p-1"
+                            title="Edit Update"
+                          >
+                            <Pencil size={18} />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
+                            className="text-red-500 hover:text-red-700 p-1 transition-colors"
+                            title="Delete Update"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

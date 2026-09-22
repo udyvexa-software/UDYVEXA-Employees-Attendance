@@ -1,6 +1,25 @@
-// /controllers/securityController.js
+// controllers/securityController.js
 import bcrypt from "bcrypt";
-import { getAdminModels } from "../models/Admin.js";
+import { supabase } from "../config/supabaseClient.js";
+
+const formatAdminRecord = (admin) => {
+  if (!admin) return null;
+  return {
+    _id: admin.id,
+    id: admin.id,
+    name: admin.name,
+    email: admin.email,
+    role: admin.role || "Admin",
+    profilePicture: admin.profile_picture || admin.profilePicture || "",
+    permissions: admin.permissions || {},
+    status: admin.status || "active",
+    department: admin.department || "",
+    designation: admin.designation || "",
+    phone: admin.phone || "",
+    createdAt: admin.created_at || admin.createdAt,
+    updatedAt: admin.updated_at || admin.updatedAt,
+  };
+};
 
 // ➕ Add new admin
 export const addAdmin = async (req, res) => {
@@ -9,42 +28,67 @@ export const addAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can add new admins" });
     }
 
-    const { Admin, SupremeAdmin } = getAdminModels();
+    const { name, role, email, password, permissions } = req.body || {};
 
-    const { name, role, email, password, permissions } = req.body;
+    if (!email || !password || !name) {
+      return res.status(400).json({ message: "Name, email and password are required" });
+    }
 
-    const existing = await Admin.findOne({ email });
-    if (existing)
+    const { data: existing } = await supabase
+      .from("admins")
+      .select("id")
+      .ilike("email", email.trim())
+      .single();
+
+    if (existing) {
       return res.status(409).json({ message: "Email already exists" });
+    }
 
     const hash = await bcrypt.hash(password, 10);
 
-    const admin = await Admin.create({
-      name,
-      role: role || "Admin",
-      email,
-      passwordHash: hash,
-      permissions,
-    });
+    const { data: created, error } = await supabase
+      .from("admins")
+      .insert([
+        {
+          name: name.trim(),
+          role: role || "Admin",
+          email: email.trim().toLowerCase(),
+          password_hash: hash,
+          permissions: permissions || {},
+        },
+      ])
+      .select()
+      .single();
 
-    res.json({ message: "✅ Admin added successfully", admin });
+    if (error) {
+      console.error("Add admin error:", error.message);
+      return res.status(500).json({ message: "Failed to create admin", error: error.message });
+    }
+
+    res.json({ message: "✅ Admin added successfully", admin: formatAdminRecord(created) });
   } catch (err) {
     console.error("Add admin error:", err);
-    res.status(500).json({ message: "Failed to create admin" });
+    res.status(500).json({ message: "Failed to create admin", error: err.message });
   }
 };
 
 // 📋 Get all admins (for Supreme view)
 export const getAllAdmins = async (req, res) => {
   try {
-    const { Admin, SupremeAdmin } = getAdminModels();
+    const { data: admins, error } = await supabase
+      .from("admins")
+      .select("*")
+      .order("created_at", { ascending: false });
 
-    const data = await Admin.find()
-      .select("-passwordHash")
-      .sort({ createdAt: -1 });
+    if (error) {
+      console.error("Fetch admins error:", error.message);
+      return res.status(500).json({ message: "Fetch failed", error: error.message });
+    }
+
+    const data = (admins || []).map(formatAdminRecord);
     res.json({ data });
   } catch (err) {
-    res.status(500).json({ message: "Fetch failed" });
+    res.status(500).json({ message: "Fetch failed", error: err.message });
   }
 };
 
@@ -55,20 +99,23 @@ export const updateAdminPermissions = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can update permissions" });
     }
 
-    const { Admin, SupremeAdmin } = getAdminModels();
-
     const { id } = req.params;
-    const { permissions } = req.body;
+    const { permissions } = req.body || {};
 
-    const admin = await Admin.findById(id);
-    if (!admin) return res.status(404).json({ message: "Admin not found" });
+    const { data: admin, error } = await supabase
+      .from("admins")
+      .update({ permissions, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .select()
+      .single();
 
-    admin.permissions = permissions;
-    await admin.save();
+    if (error || !admin) {
+      return res.status(404).json({ message: "Admin not found or update failed" });
+    }
 
-    res.json({ message: "✅ Permissions updated", admin });
+    res.json({ message: "✅ Permissions updated", admin: formatAdminRecord(admin) });
   } catch (err) {
-    res.status(500).json({ message: "Update failed" });
+    res.status(500).json({ message: "Update failed", error: err.message });
   }
 };
 
@@ -79,12 +126,14 @@ export const deleteAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can delete admins" });
     }
 
-    const { Admin, SupremeAdmin } = getAdminModels();
-
     const { id } = req.params;
-    await Admin.findByIdAndDelete(id);
+    const { error } = await supabase.from("admins").delete().eq("id", id);
+    if (error) {
+      return res.status(500).json({ message: "Delete failed", error: error.message });
+    }
+
     res.json({ message: "Admin deleted successfully" });
   } catch (err) {
-    res.status(500).json({ message: "Delete failed" });
+    res.status(500).json({ message: "Delete failed", error: err.message });
   }
 };

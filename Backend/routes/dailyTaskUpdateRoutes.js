@@ -4,6 +4,7 @@ import {
   getDailyUpdates,
   getAllDailyUpdates,
   updateDailyUpdate,
+  deleteDailyUpdate,
   exportDailyUpdates,
 } from "../controllers/dailyTaskUpdateController.js";
 import { verifyAuth } from "../controllers/authController.js";
@@ -16,6 +17,7 @@ router.post("/", createDailyUpdate);
 router.get("/", getDailyUpdates);
 router.get("/all", getAllDailyUpdates);
 router.put("/:id", updateDailyUpdate);
+router.delete("/:id", deleteDailyUpdate);
 router.get("/export", exportDailyUpdates);
 
 export default router;

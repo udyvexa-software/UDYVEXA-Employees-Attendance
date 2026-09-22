@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import axios from "../../../axiosConfig";
 import { X, User, DollarSign, Check } from "lucide-react";
 
+import { invalidateCache } from "../../../utils/apiCache";
+
 const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
   const [admins, setAdmins] = useState([]);
   const [selectedAdmin, setSelectedAdmin] = useState("");
@@ -48,10 +50,14 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
     axios
       .post("/payroll/members", newMemberData)
       .then(() => {
+        invalidateCache("payroll:members");
         onMemberAdded();
         onClose();
       })
-      .catch((err) => console.error(err));
+      .catch((err) => {
+        console.error(err);
+        alert(err.response?.data?.message || "Failed to add payroll member");
+      });
   };
 
   if (!isOpen) return null;

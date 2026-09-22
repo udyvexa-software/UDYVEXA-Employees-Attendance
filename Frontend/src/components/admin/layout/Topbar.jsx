@@ -311,12 +311,12 @@ export default function Topbar({
   };
 
   return (
-    <header className="h-20 flex items-center justify-between px-4 md:px-6 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm z-10 relative">
+    <header className="h-20 flex items-center justify-between px-3 md:px-6 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm z-10 relative w-full max-w-full">
       {/* Left Section */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2.5 min-w-0">
         <button
           type="button"
-          className="md:hidden p-2 rounded-md text-slate-600 hover:bg-slate-100 shrink-0 transition"
+          className="md:hidden p-2 rounded-md text-slate-600 hover:bg-slate-100 shrink-0 transition cursor-pointer"
           onClick={toggleSidebar}
           title="Toggle Sidebar"
         >
@@ -329,15 +329,15 @@ export default function Topbar({
           </h1>
         </div>
 
-        {/* Mobile logo */}
-        <div className="md:hidden flex items-center gap-2">
+        {/* Mobile logo & Title */}
+        <div className="md:hidden flex items-center gap-2 min-w-0">
           <img src={Logo} className="w-7 h-7 object-contain shrink-0" alt="AspireNext Logo" />
-          <h1 className="text-xs font-bold text-slate-800 whitespace-nowrap">AspireNext Admin</h1>
+          <h1 className="text-sm font-bold text-slate-800 truncate">{capitalizeFirstLetter(activeTab)}</h1>
         </div>
       </div>
 
       {/* Right Section */}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
         <button
           type="button"
           onClick={onRefresh}
@@ -365,7 +365,7 @@ export default function Topbar({
 
           {/* Dropdown Menu */}
           {notificationDropdownOpen && (
-            <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-50">
+            <div className="absolute right-0 top-full mt-2 w-[calc(100vw-2rem)] max-w-xs sm:max-w-sm sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-50">
               {/* Header */}
               <div className="p-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">

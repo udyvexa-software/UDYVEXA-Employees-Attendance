@@ -4,15 +4,54 @@ import { calculateSummary } from "./calculateSummary";
 import { safeDate } from "./normalizeTimestamp";
 import StatusBadge from "./StatusBadge";
 
-export default function DailyLogRow({ dailyLog, isAllStaff, staffList }) {
+export default function DailyLogRow({ dailyLog, isAllStaff, staffList = [] }) {
   const [isOpen, setIsOpen] = useState(false);
 
   const summary = useMemo(() => calculateSummary(dailyLog), [dailyLog]);
 
-  const staffMember =
-    isAllStaff && dailyLog.adminId ?
-      staffList.find((s) => s._id === dailyLog.adminId._id)
-    : null;
+  const staffName = useMemo(() => {
+    if (!dailyLog) return "Staff Member";
+
+    // 1. Direct name from dailyLog
+    if (dailyLog.name && dailyLog.name !== "Unknown") return dailyLog.name;
+    if (dailyLog.adminName && dailyLog.adminName !== "Unknown") return dailyLog.adminName;
+    if (dailyLog.admin_name && dailyLog.admin_name !== "Unknown") return dailyLog.admin_name;
+
+    // 2. Name from dailyLog.adminId object
+    if (dailyLog.adminId && typeof dailyLog.adminId === "object") {
+      if (dailyLog.adminId.name && dailyLog.adminId.name !== "Unknown") return dailyLog.adminId.name;
+      if (dailyLog.adminId.fullName && dailyLog.adminId.fullName !== "Unknown") return dailyLog.adminId.fullName;
+      if (dailyLog.adminId.email) return dailyLog.adminId.email;
+    }
+
+    // 3. Match from staffList
+    const targetId =
+      typeof dailyLog.adminId === "string"
+        ? dailyLog.adminId
+        : dailyLog.adminId?._id || dailyLog.adminId?.id || dailyLog.admin_id;
+
+    if (targetId && Array.isArray(staffList) && staffList.length > 0) {
+      const match = staffList.find(
+        (s) =>
+          String(s._id) === String(targetId) ||
+          String(s.id) === String(targetId) ||
+          (dailyLog.adminId?.email && String(s.email) === String(dailyLog.adminId.email))
+      );
+      if (match) {
+        if (match.name && match.name !== "Unknown") return match.name;
+        if (match.fullName && match.fullName !== "Unknown") return match.fullName;
+        if (match.email) return match.email;
+      }
+    }
+
+    // 4. Fallback if adminId is string or email
+    if (dailyLog.adminId?.email) return dailyLog.adminId.email;
+    if (typeof dailyLog.adminId === "string" && dailyLog.adminId && !dailyLog.adminId.includes("-")) {
+      return dailyLog.adminId;
+    }
+
+    return "Staff Member";
+  }, [dailyLog, staffList]);
 
   return (
     <>
@@ -22,7 +61,7 @@ export default function DailyLogRow({ dailyLog, isAllStaff, staffList }) {
       >
         {isAllStaff && (
           <td className="p-4 font-medium text-slate-800">
-            {staffMember ? staffMember.name : "Unknown"}
+            {staffName}
           </td>
         )}
         <td className="p-4 font-medium text-slate-800">{dailyLog.date}</td>

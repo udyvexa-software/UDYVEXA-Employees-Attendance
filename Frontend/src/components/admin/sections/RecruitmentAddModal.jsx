@@ -191,7 +191,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                       onChange={(e) => setFormData((prev) => ({ ...prev, gender: e.target.value }))}
                       className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
                     >
-                      <option value="">Select</option>
+                      <option key="default" value="">Select</option>
                       {GENDER_OPTIONS.map((g) => (
                         <option key={g.value} value={g.value}>{g.label}</option>
                       ))}
@@ -239,7 +239,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                     onChange={(e) => setFormData((prev) => ({ ...prev, position: e.target.value }))}
                     className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
                   >
-                    <option value="">Select position</option>
+                    <option key="default" value="">Select position</option>
                     {POSITION_OPTIONS.map((p) => (
                       <option key={p.value} value={p.value}>{p.label}</option>
                     ))}
@@ -265,7 +265,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                       onChange={(e) => setFormData((prev) => ({ ...prev, availability: e.target.value }))}
                       className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
                     >
-                      <option value="">Select availability</option>
+                      <option key="default" value="">Select availability</option>
                       {AVAILABILITY_OPTIONS.map((a) => (
                         <option key={a.value} value={a.value}>{a.label}</option>
                       ))}
@@ -281,7 +281,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                       onChange={(e) => setFormData((prev) => ({ ...prev, experience: e.target.value }))}
                       className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
                     >
-                      <option value="">Select experience</option>
+                      <option key="default" value="">Select experience</option>
                       {EXPERIENCE_OPTIONS.map((exp) => (
                         <option key={exp.value} value={exp.value}>{exp.label}</option>
                       ))}
