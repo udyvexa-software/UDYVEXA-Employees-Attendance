@@ -77,8 +77,11 @@ app.get("/", (req, res) => {
 });
 
 import listEndpoints from "express-list-endpoints";
+import { initTaskScheduler } from "./services/taskScheduler.js";
 
-// ---------------- Local Server ----------------
+// ---------------- Local Server & Background Services ----------------
+
+initTaskScheduler();
 
 const PORT = process.env.PORT || 5000;
 
