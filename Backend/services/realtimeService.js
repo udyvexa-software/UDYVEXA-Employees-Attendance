@@ -1,0 +1,75 @@
+import { supabase } from "../config/supabaseClient.js";
+
+const userChannels = new Map();
+
+/**
+ * Broadcasts a real-time event to a specific user's private channel.
+ * @param {string} userId - The target admin or employee ID.
+ * @param {string} eventName - The event identifier (e.g., 'TASK_EVENT', 'NOTIFICATION_EVENT').
+ * @param {object} payload - The event payload data.
+ */
+export const sendRealtimeUserEvent = async (userId, eventName, payload) => {
+  if (!userId) return;
+
+  const channelName = `user-realtime:${String(userId).trim()}`;
+
+  try {
+    let channel = userChannels.get(channelName);
+
+    if (!channel) {
+      channel = supabase.channel(channelName, {
+        config: { broadcast: { self: true } },
+      });
+      userChannels.set(channelName, channel);
+      channel.subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          channel.send({
+            type: "broadcast",
+            event: eventName,
+            payload,
+          });
+        }
+      });
+    } else {
+      channel.send({
+        type: "broadcast",
+        event: eventName,
+        payload,
+      });
+    }
+  } catch (err) {
+    console.error(`[REALTIME] Failed to send realtime event to user ${userId}:`, err);
+  }
+};
+
+/**
+ * Helper to emit task created, updated, or delivered events to assigner, assignee, and supreme admins.
+ */
+export const emitTaskRealtimeEvent = async ({ type, task, notification = null }) => {
+  if (!task || (!task.id && !task._id)) return;
+
+  const payload = {
+    type, // 'TASK_CREATED' | 'TASK_UPDATED' | 'TASK_DELIVERED' | 'TASK_DELETED'
+    task,
+    notification,
+    timestamp: new Date().toISOString(),
+  };
+
+  const assignedToId = task.assignedTo?._id || task.assignedTo?.id || task.assigned_to;
+  const assignedById = task.assignedBy?._id || task.assignedBy?.id || task.assigned_by;
+
+  console.log(`[TASK] Realtime event triggered: type=${type}, taskId=${task.id || task._id}, assignedTo=${assignedToId}, assignedBy=${assignedById}`);
+
+  // 1. Notify Assignee (Employee) if task is NOT scheduled (or if it was just delivered/sent)
+  if (assignedToId && (task.status !== "SCHEDULED" || type === "TASK_DELIVERED")) {
+    await sendRealtimeUserEvent(assignedToId, "TASK_EVENT", payload);
+  }
+
+  // 2. Notify Assigner (Admin/Manager) if different from Assignee
+  if (assignedById && String(assignedById) !== String(assignedToId)) {
+    await sendRealtimeUserEvent(assignedById, "TASK_EVENT", payload);
+  }
+
+  // 3. Always broadcast to supreme admin topic if supreme admin needs global real-time monitoring
+  await sendRealtimeUserEvent("supreme_admins", "TASK_EVENT", payload);
+};

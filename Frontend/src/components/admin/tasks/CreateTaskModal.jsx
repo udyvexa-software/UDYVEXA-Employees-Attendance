@@ -125,9 +125,9 @@ const CreateTaskModal = ({
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4 sm:p-6 overflow-y-auto">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-200 my-auto">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-visible relative border border-slate-200 animate-in fade-in zoom-in-95 duration-200 my-auto">
         {/* HEADER */}
-        <div className="flex justify-between items-center px-6 py-4 border-b border-slate-200 bg-slate-50/50">
+        <div className="flex justify-between items-center px-6 py-4 border-b border-slate-200 bg-slate-50/50 rounded-t-2xl">
           <div>
             <h2 className="text-xl font-bold text-slate-800">Create Task</h2>
             <p className="text-xs text-slate-500 mt-0.5">Assign or schedule a task for your team members</p>
