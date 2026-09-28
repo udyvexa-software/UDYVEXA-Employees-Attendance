@@ -12,6 +12,8 @@ import {
   FileDown,
   Filter,
   MessageSquare,
+  Clock,
+  Send,
 } from "lucide-react";
 import CreateTaskModal from "../tasks/CreateTaskModal";
 import RequestModal from "../tasks/RequestModal";
@@ -39,6 +41,7 @@ const priorityColors = {
 };
 
 const statusColors = {
+  SCHEDULED: "bg-purple-100 text-purple-800 border border-purple-200",
   Pending: "bg-yellow-100 text-yellow-800",
   "In Progress": "bg-blue-100 text-blue-800",
   Completed: "bg-green-100 text-green-800",
@@ -515,6 +518,7 @@ const TasksSection = ({
               <th className="p-3 text-left font-semibold">Task Title</th>
               <th className="p-3 text-left font-semibold">Assigned To</th>
               <th className="p-3 text-left font-semibold">Assigned By</th>
+              <th className="p-3 text-left font-semibold">Delivery</th>
               <th className="p-3 text-left font-semibold">Comments</th>
               <th className="p-3 text-left font-semibold">Created At</th>
               <th className="p-3 text-left font-semibold">Due Date</th>
@@ -528,6 +532,7 @@ const TasksSection = ({
               Array.from({ length: 4 }).map((_, i) => (
                 <tr key={i} className="border-t border-slate-100 animate-pulse">
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-32"></div></td>
+                  <td className="p-3"><div className="h-4 bg-slate-200 rounded w-24"></div></td>
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-24"></div></td>
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-24"></div></td>
                   <td className="p-3"><div className="h-4 bg-slate-200 rounded w-28"></div></td>
@@ -552,6 +557,8 @@ const TasksSection = ({
                 role === "Manager" ||
                 String(task.assignedBy?._id || task.assignedBy?.id) === String(admin?._id || admin?.id);
 
+              const isScheduled = task.deliveryType === "scheduled" || task.status === "SCHEDULED";
+
               return (
                 <tr
                   key={task._id || task.id}
@@ -565,6 +572,19 @@ const TasksSection = ({
                   </td>
                   <td className="p-3 text-slate-600 font-medium">
                     {assignerName}
+                  </td>
+                  <td className="p-3 text-slate-600">
+                    {isScheduled ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-100 text-purple-800 border border-purple-200/80" title={task.scheduledAt ? `Scheduled for ${new Date(task.scheduledAt).toLocaleString()}` : "Scheduled Task"}>
+                        <Clock size={12} />
+                        {task.scheduledAt ? new Date(task.scheduledAt).toLocaleDateString("en-CA") + " " + new Date(task.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Scheduled"}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200/80">
+                        <Send size={12} />
+                        Immediate
+                      </span>
+                    )}
                   </td>
                   <td className="p-3 text-slate-600 max-w-[200px] truncate" title={commentText}>
                     {commentText}

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import axios from "../../../axiosConfig";
 import SearchableDropdown from "../attendance/SearchableDropdown";
-import { X } from "lucide-react";
+import { X, Clock, Send } from "lucide-react";
 
 const CreateTaskModal = ({
   isOpen,
@@ -15,8 +15,14 @@ const CreateTaskModal = ({
   const [assignedTo, setAssignedTo] = useState(null);
   const [dueDate, setDueDate] = useState("");
   const [priority, setPriority] = useState("Low");
+  const [deliveryType, setDeliveryType] = useState("immediate");
+  const [scheduleDate, setScheduleDate] = useState("");
+  const [scheduleTime, setScheduleTime] = useState("");
+  const [scheduleError, setScheduleError] = useState("");
   const [admins, setAdmins] = useState([]);
   const [isCreating, setIsCreating] = useState(false);
+
+  const todayDateString = new Date().toISOString().split("T")[0];
 
   useEffect(() => {
     const fetchAdmins = async () => {
@@ -49,15 +55,46 @@ const CreateTaskModal = ({
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isCreating) return;
+    setScheduleError("");
+
+    if (!assignedTo?.value) {
+      alert("Please select a team member to assign this task to.");
+      return;
+    }
+
+    if (deliveryType === "scheduled") {
+      if (!scheduleDate || !scheduleTime) {
+        setScheduleError("Please select both Date and Time for scheduled delivery.");
+        return;
+      }
+
+      const scheduledDateTime = new Date(`${scheduleDate}T${scheduleTime}`);
+      if (isNaN(scheduledDateTime.getTime())) {
+        setScheduleError("Invalid date or time selected.");
+        return;
+      }
+
+      if (scheduledDateTime.getTime() <= Date.now()) {
+        setScheduleError("Scheduled date and time must be strictly in the future.");
+        return;
+      }
+    }
+
     setIsCreating(true);
     try {
+      const scheduledAtIso = deliveryType === "scheduled" ? new Date(`${scheduleDate}T${scheduleTime}`).toISOString() : undefined;
       const newTask = {
         title,
         description,
         assignedTo: assignedTo.value,
         dueDate,
         priority,
+        deliveryType,
+        scheduleDate: deliveryType === "scheduled" ? scheduleDate : undefined,
+        scheduleTime: deliveryType === "scheduled" ? scheduleTime : undefined,
+        scheduledAt: scheduledAtIso,
       };
+
       const res = await axios.post("/tasks", newTask);
       onTaskCreated(res.data);
       onClose();
@@ -67,9 +104,18 @@ const CreateTaskModal = ({
       setAssignedTo(null);
       setDueDate("");
       setPriority("Low");
+      setDeliveryType("immediate");
+      setScheduleDate("");
+      setScheduleTime("");
+      setScheduleError("");
     } catch (err) {
       console.error("Failed to create task", err);
-      alert(err.response?.data?.message || "Failed to create task");
+      const errMsg = err.response?.data?.message || "Failed to create task";
+      if (deliveryType === "scheduled") {
+        setScheduleError(errMsg);
+      } else {
+        alert(errMsg);
+      }
     } finally {
       setIsCreating(false);
     }
@@ -84,7 +130,7 @@ const CreateTaskModal = ({
         <div className="flex justify-between items-center px-6 py-4 border-b border-slate-200 bg-slate-50/50">
           <div>
             <h2 className="text-xl font-bold text-slate-800">Create Task</h2>
-            <p className="text-xs text-slate-500 mt-0.5">Assign a new task to your team members</p>
+            <p className="text-xs text-slate-500 mt-0.5">Assign or schedule a task for your team members</p>
           </div>
           <button
             type="button"
@@ -189,6 +235,86 @@ const CreateTaskModal = ({
             </div>
           </div>
 
+          {/* DELIVERY SECTION */}
+          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80 space-y-3">
+            <label className="text-xs font-bold text-slate-700 block uppercase tracking-wider">
+              Delivery <span className="text-red-500">*</span>
+            </label>
+            <div className="flex flex-wrap items-center gap-6">
+              <label className="flex items-center gap-2 cursor-pointer text-sm font-medium text-slate-700">
+                <input
+                  type="radio"
+                  name="deliveryType"
+                  value="immediate"
+                  checked={deliveryType === "immediate"}
+                  onChange={() => {
+                    setDeliveryType("immediate");
+                    setScheduleError("");
+                  }}
+                  className="w-4 h-4 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                />
+                <Send className="w-4 h-4 text-indigo-600" />
+                <span>Send Immediately</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer text-sm font-medium text-slate-700">
+                <input
+                  type="radio"
+                  name="deliveryType"
+                  value="scheduled"
+                  checked={deliveryType === "scheduled"}
+                  onChange={() => setDeliveryType("scheduled")}
+                  className="w-4 h-4 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                />
+                <Clock className="w-4 h-4 text-indigo-600" />
+                <span>Schedule for Later</span>
+              </label>
+            </div>
+
+            {deliveryType === "scheduled" && (
+              <div className="pt-2 grid grid-cols-1 sm:grid-cols-2 gap-4 animate-in fade-in duration-200">
+                <div>
+                  <label htmlFor="create-task-schedule-date" className="text-xs font-semibold text-slate-700 block mb-1">
+                    Schedule Date <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="create-task-schedule-date"
+                    name="scheduleDate"
+                    type="date"
+                    min={todayDateString}
+                    value={scheduleDate}
+                    onChange={(e) => {
+                      setScheduleDate(e.target.value);
+                      setScheduleError("");
+                    }}
+                    className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                    required={deliveryType === "scheduled"}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="create-task-schedule-time" className="text-xs font-semibold text-slate-700 block mb-1">
+                    Schedule Time <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="create-task-schedule-time"
+                    name="scheduleTime"
+                    type="time"
+                    value={scheduleTime}
+                    onChange={(e) => {
+                      setScheduleTime(e.target.value);
+                      setScheduleError("");
+                    }}
+                    className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                    required={deliveryType === "scheduled"}
+                  />
+                </div>
+              </div>
+            )}
+
+            {scheduleError && (
+              <p className="text-xs font-semibold text-red-600 mt-1">{scheduleError}</p>
+            )}
+          </div>
+
           {/* FOOTER */}
           <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 mt-6">
             <button
@@ -203,7 +329,13 @@ const CreateTaskModal = ({
               disabled={isCreating}
               className="px-5 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors shadow-sm disabled:opacity-50"
             >
-              {isCreating ? "Creating..." : "Create Task"}
+              {isCreating
+                ? deliveryType === "scheduled"
+                  ? "Scheduling..."
+                  : "Sending..."
+                : deliveryType === "scheduled"
+                ? "Schedule Task"
+                : "Send Task"}
             </button>
           </div>
         </form>

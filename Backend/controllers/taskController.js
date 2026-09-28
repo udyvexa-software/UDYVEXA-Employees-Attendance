@@ -45,11 +45,34 @@ const formatTaskRecord = async (tasks) => {
     const commentsList = formattedRequests.map((r) => r.message).filter(Boolean);
     const latestComment = commentsList.length > 0 ? commentsList[commentsList.length - 1] : "";
 
+    let parsedDescription = t.description || "";
+    let deliveryType = "immediate";
+    let scheduledAt = null;
+    let sentAt = null;
+
+    if (typeof t.description === "string" && t.description.trim().startsWith("{")) {
+      try {
+        const parsed = JSON.parse(t.description);
+        if (parsed && typeof parsed === "object") {
+          parsedDescription = parsed.text !== undefined ? parsed.text : t.description;
+          deliveryType = parsed.deliveryType || "immediate";
+          scheduledAt = parsed.scheduledAt || null;
+          sentAt = parsed.sentAt || null;
+        }
+      } catch {
+        // Fallback to original text if JSON parse fails
+      }
+    }
+
     return {
       _id: t.id,
       id: t.id,
       title: t.title || "Untitled Task",
-      description: t.description || "",
+      description: parsedDescription,
+      rawDescription: t.description || "",
+      deliveryType,
+      scheduledAt,
+      sentAt,
       assignedTo: assignedToObj,
       assignedBy: assignedByObj,
       dueDate: t.due_date || t.dueDate,
@@ -67,21 +90,63 @@ const formatTaskRecord = async (tasks) => {
 
 export const createTask = async (req, res) => {
   try {
-    const { title, description, assignedTo, dueDate, priority } = req.body;
+    const { title, description, assignedTo, dueDate, priority, deliveryType, scheduleDate, scheduleTime, scheduledAt } = req.body;
     const assignedBy = req.admin?.id || req.admin?._id;
+
+    if (!title || !title.trim()) {
+      return res.status(400).json({ message: "Task title is required" });
+    }
+    if (!assignedTo) {
+      return res.status(400).json({ message: "Assigned To user is required" });
+    }
+    if (!dueDate) {
+      return res.status(400).json({ message: "Due date is required" });
+    }
+
+    const isScheduled = deliveryType === "scheduled";
+    let calculatedScheduledAt = null;
+
+    if (isScheduled) {
+      if (scheduledAt) {
+        calculatedScheduledAt = new Date(scheduledAt).toISOString();
+      } else if (scheduleDate && scheduleTime) {
+        calculatedScheduledAt = new Date(`${scheduleDate}T${scheduleTime}`).toISOString();
+      } else {
+        return res.status(400).json({ message: "Schedule Date and Schedule Time are required for scheduled tasks" });
+      }
+
+      const scheduledTimeMs = new Date(calculatedScheduledAt).getTime();
+      if (isNaN(scheduledTimeMs)) {
+        return res.status(400).json({ message: "Invalid schedule date or time format" });
+      }
+
+      if (scheduledTimeMs <= Date.now()) {
+        return res.status(400).json({ message: "Scheduled date and time must be in the future" });
+      }
+    }
+
+    const descriptionText = description ? description.trim() : "";
+    const formattedDescriptionObj = {
+      text: descriptionText,
+      deliveryType: isScheduled ? "scheduled" : "immediate",
+      scheduledAt: isScheduled ? calculatedScheduledAt : null,
+      sentAt: isScheduled ? null : new Date().toISOString(),
+    };
+
+    const taskStatus = isScheduled ? "SCHEDULED" : "Pending";
 
     const { data: created, error } = await supabase
       .from("tasks")
       .insert([
         {
           title: title.trim(),
-          description: description ? description.trim() : "",
+          description: JSON.stringify(formattedDescriptionObj),
           assigned_to: assignedTo,
           assigned_by: assignedBy,
           due_date: new Date(dueDate).toISOString(),
           priority: priority || "Low",
-          status: "Pending",
-          is_new: true,
+          status: taskStatus,
+          is_new: !isScheduled,
           requests: [],
         },
       ])
@@ -92,7 +157,8 @@ export const createTask = async (req, res) => {
       return res.status(500).json({ message: "Task creation failed", error: error.message });
     }
 
-    if (String(assignedBy) !== String(assignedTo)) {
+    // Only send notification immediately if sending immediately
+    if (!isScheduled && String(assignedBy) !== String(assignedTo)) {
       try {
         await createNotificationHelper({
           title: `New Task Assigned: ${title}`,
@@ -134,7 +200,7 @@ export const getTasks = async (req, res) => {
       if (type === "assigned_by") {
         query = query.eq("assigned_by", currentUserId);
       } else {
-        query = query.eq("assigned_to", currentUserId);
+        query = query.eq("assigned_to", currentUserId).neq("status", "SCHEDULED");
       }
     }
 
