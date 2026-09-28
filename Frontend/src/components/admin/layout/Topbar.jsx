@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import Logo from "../../../assets/AspireLogo.webp";
 import axiosConfig from "../../../axiosConfig";
+import { supabase } from "../../../supabaseClient";
 
 function capitalizeFirstLetter(string) {
   if (!string) return "";
@@ -52,6 +53,28 @@ export default function Topbar({
   });
 
   const dropdownRef = useRef(null);
+
+  // Real-time listener for notification updates
+  useEffect(() => {
+    const userId = admin?._id || admin?.id;
+    if (!userId) return;
+
+    const userChannelName = `user-realtime:${String(userId).trim()}`;
+    const userChannel = supabase.channel(`topbar-${userChannelName}`, {
+      config: { broadcast: { self: true } },
+    });
+
+    userChannel
+      .on("broadcast", { event: "TASK_EVENT" }, () => {
+        console.log("[TOPBAR REALTIME] Received task notification event, refreshing unread count...");
+        fetchAllNotifications();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(userChannel);
+    };
+  }, [admin]);
 
   const fetchAllNotifications = async () => {
     try {

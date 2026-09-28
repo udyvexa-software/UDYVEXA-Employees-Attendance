@@ -29,9 +29,21 @@ import { utils, writeFile } from "xlsx";
 import { getCache, setCache } from "../../../utils/apiCache";
 import SkeletonLoader, { TableSkeleton } from "../layout/SkeletonLoader";
 import RefreshingIndicator from "../layout/RefreshingIndicator";
+import { supabase } from "../../../supabaseClient";
 
 // Helper for date formatting
 const formatDate = (date) => new Date(date).toLocaleDateString("en-CA");
+
+// Helper to update or insert tasks into state without duplicate keys
+const upsertTask = (prevTasks, incomingTask) => {
+  if (!incomingTask || (!incomingTask._id && !incomingTask.id)) return prevTasks;
+  const targetId = String(incomingTask._id || incomingTask.id);
+  const exists = prevTasks.some((t) => String(t._id || t.id) === targetId);
+  if (exists) {
+    return prevTasks.map((t) => (String(t._id || t.id) === targetId ? { ...t, ...incomingTask } : t));
+  }
+  return [incomingTask, ...prevTasks];
+};
 
 // Color coding for priority
 const priorityColors = {
@@ -261,6 +273,89 @@ const TasksSection = ({
       isMounted = false;
     };
   }, [role, admin, cacheKey, userKey]);
+
+  // --- REAL-TIME SUPABASE SUBSCRIPTION FOR TASKS ---
+  useEffect(() => {
+    const userId = admin?._id || admin?.id;
+    if (!userId) return;
+
+    const userChannelName = `user-realtime:${String(userId).trim()}`;
+    console.log("[REALTIME] Subscribing to task channel:", userChannelName);
+
+    const userChannel = supabase.channel(`tasks-section-${userChannelName}`, {
+      config: { broadcast: { self: true } },
+    });
+
+    userChannel
+      .on("broadcast", { event: "TASK_EVENT" }, (payload) => {
+        const data = payload.payload || payload || {};
+        const { type, task } = data;
+        if (!task) return;
+
+        console.log(`[REALTIME] Received task event '${type}' for task ID: ${task._id || task.id}`);
+
+        if (type === "TASK_DELETED") {
+          const deletedId = String(task._id || task.id);
+          setTasks((prev) => prev.filter((t) => String(t._id || t.id) !== deletedId));
+          setCreatedTasks((prev) => prev.filter((t) => String(t._id || t.id) !== deletedId));
+        } else {
+          // TASK_CREATED, TASK_UPDATED, TASK_DELIVERED
+          setTasks((prev) => upsertTask(prev, task));
+          setCreatedTasks((prev) => upsertTask(prev, task));
+        }
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          console.log("[REALTIME] Connected to realtime task channel");
+        }
+      });
+
+    // Also subscribe to supreme_admins channel if role is Supreme
+    let supremeChannel = null;
+    if (role === "Supreme") {
+      supremeChannel = supabase.channel("tasks-section-supreme", {
+        config: { broadcast: { self: true } },
+      });
+      supremeChannel
+        .on("broadcast", { event: "TASK_EVENT" }, (payload) => {
+          const data = payload.payload || payload || {};
+          const { type, task } = data;
+          if (!task) return;
+          if (type === "TASK_DELETED") {
+            const deletedId = String(task._id || task.id);
+            setTasks((prev) => prev.filter((t) => String(t._id || t.id) !== deletedId));
+          } else {
+            setTasks((prev) => upsertTask(prev, task));
+          }
+        })
+        .subscribe();
+    }
+
+    // Window focus / tab visibility reconciliation handler
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        console.log("[REALTIME] Tab became active, reconciling task state...");
+        axios.get("/tasks").then((res) => {
+          const fetched = ensureArray(res.data);
+          setTasks((prev) => {
+            let updated = [...prev];
+            fetched.forEach((t) => {
+              updated = upsertTask(updated, t);
+            });
+            return updated;
+          });
+        }).catch(() => {});
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      supabase.removeChannel(userChannel);
+      if (supremeChannel) supabase.removeChannel(supremeChannel);
+    };
+  }, [admin, role]);
 
   // Separate effect for Supreme Daily Updates filtering
   useEffect(() => {

@@ -1,5 +1,7 @@
 import { supabase } from "../config/supabaseClient.js";
 import { createNotificationHelper } from "../controllers/notificationController.js";
+import { formatTaskRecord } from "../controllers/taskController.js";
+import { emitTaskRealtimeEvent } from "./realtimeService.js";
 
 /**
  * Checks for tasks with status 'SCHEDULED' whose scheduledAt time has passed,
@@ -47,7 +49,7 @@ export const checkAndDispatchScheduledTasks = async () => {
         });
 
         // Atomically update task status from SCHEDULED to Pending to prevent duplicate dispatches
-        const { data: updated, error: updateErr } = await supabase
+        const { data: updatedList, error: updateErr } = await supabase
           .from("tasks")
           .update({
             status: "Pending",
@@ -57,29 +59,43 @@ export const checkAndDispatchScheduledTasks = async () => {
           })
           .eq("id", task.id)
           .eq("status", "SCHEDULED")
-          .select()
-          .single();
+          .select();
 
         if (updateErr) {
           console.error(`[TaskScheduler] Error updating task ${task.id}:`, updateErr.message);
           continue;
         }
 
-        if (updated && String(updated.assigned_by) !== String(updated.assigned_to)) {
-          try {
-            await createNotificationHelper({
-              title: `New Task Assigned: ${updated.title}`,
-              message: `You have been assigned a scheduled task: ${updated.title}`,
-              type: "task_assigned",
-              sender: updated.assigned_by,
-              recipient: updated.assigned_to,
-              targetTab: "tasks",
-              targetId: updated.id,
-            });
-            console.log(`[TaskScheduler] Dispatched scheduled task notification for task ID ${updated.id}`);
-          } catch (notifErr) {
-            console.error(`[TaskScheduler] Notification error for task ID ${updated.id}:`, notifErr);
+        const updated = Array.isArray(updatedList) && updatedList.length > 0 ? updatedList[0] : null;
+
+        if (updated) {
+          console.log(`[TASK] Scheduler claimed task ID ${updated.id}`);
+          let notifObj = null;
+          if (String(updated.assigned_by) !== String(updated.assigned_to)) {
+            try {
+              notifObj = await createNotificationHelper({
+                title: `New Task Assigned: ${updated.title}`,
+                message: `You have been assigned a scheduled task: ${updated.title}`,
+                type: "task_assigned",
+                sender: updated.assigned_by,
+                recipient: updated.assigned_to,
+                targetTab: "tasks",
+                targetId: updated.id,
+              });
+              console.log(`[TASK] Dispatched scheduled task notification for task ID ${updated.id}`);
+            } catch (notifErr) {
+              console.error(`[TASK] Notification error for task ID ${updated.id}:`, notifErr);
+            }
           }
+
+          // Format task & emit real-time event to employee and admin
+          const [formattedTask] = await formatTaskRecord([updated]);
+          await emitTaskRealtimeEvent({
+            type: "TASK_DELIVERED",
+            task: formattedTask,
+            notification: notifObj,
+          });
+          console.log(`[TASK] Task delivered and realtime event sent for task ID ${updated.id}`);
         }
       }
     }

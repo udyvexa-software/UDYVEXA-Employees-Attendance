@@ -1,8 +1,8 @@
-// controllers/taskController.js
 import { supabase } from "../config/supabaseClient.js";
 import { createNotificationHelper } from "./notificationController.js";
+import { emitTaskRealtimeEvent } from "../services/realtimeService.js";
 
-const formatTaskRecord = async (tasks) => {
+export const formatTaskRecord = async (tasks) => {
   if (!Array.isArray(tasks) || tasks.length === 0) return [];
 
   const adminIds = new Set();
@@ -175,6 +175,10 @@ export const createTask = async (req, res) => {
     }
 
     const [populated] = await formatTaskRecord([created]);
+    await emitTaskRealtimeEvent({
+      type: isScheduled ? "TASK_SCHEDULED" : "TASK_CREATED",
+      task: populated,
+    });
     res.status(201).json(populated);
   } catch (err) {
     console.error("Create task error:", err);
@@ -233,6 +237,10 @@ export const updateTaskStatus = async (req, res) => {
     }
 
     const [populated] = await formatTaskRecord([updated]);
+    await emitTaskRealtimeEvent({
+      type: "TASK_UPDATED",
+      task: populated,
+    });
     res.json({ message: "Task status updated", task: populated });
   } catch (err) {
     console.error("Update task status error:", err);
@@ -248,7 +256,7 @@ export const deleteTask = async (req, res) => {
 
     const { data: task, error: fetchErr } = await supabase
       .from("tasks")
-      .select("id, assigned_by")
+      .select("id, assigned_by, assigned_to")
       .eq("id", id)
       .single();
 
@@ -262,6 +270,11 @@ export const deleteTask = async (req, res) => {
 
     const { error } = await supabase.from("tasks").delete().eq("id", id);
     if (error) throw error;
+
+    await emitTaskRealtimeEvent({
+      type: "TASK_DELETED",
+      task: { id: task.id, _id: task.id, assigned_by: task.assigned_by, assigned_to: task.assigned_to },
+    });
 
     res.json({ message: "Task deleted successfully" });
   } catch (err) {
@@ -333,6 +346,10 @@ export const addTaskRequest = async (req, res) => {
     }
 
     const [populated] = await formatTaskRecord([updatedTask]);
+    await emitTaskRealtimeEvent({
+      type: "TASK_UPDATED",
+      task: populated,
+    });
     return res.status(200).json(populated);
   } catch (err) {
     console.error("Add task request error:", err);

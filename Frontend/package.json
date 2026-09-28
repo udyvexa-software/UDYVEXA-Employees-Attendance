@@ -12,6 +12,7 @@
   "dependencies": {
     "@lottiefiles/dotlottie-react": "^0.17.8",
     "@monaco-editor/react": "^4.7.0",
+    "@supabase/supabase-js": "^2.117.2",
     "@tailwindcss/vite": "^4.1.16",
     "@tanstack/react-table": "^8.21.3",
     "axios": "^1.13.2",
