@@ -262,22 +262,28 @@ export const getReport = async (req, res) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const { adminId, month, page = 1 } = req.query;
+    const { adminId, month, page = 1, limit = 10 } = req.query;
     if (!month)
       return res.status(400).json({ message: "month required (YYYY-MM)" });
 
-    const PAGE_SIZE = 50;
+    const PAGE_SIZE = Math.max(1, Number(limit) || 10);
+    const currentPage = Math.max(1, Number(page) || 1);
+    const from = (currentPage - 1) * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
 
-    let query = supabase.from("attendances").select("*, admin:admins(id, name, email)", { count: "exact" });
+    let query = supabase
+      .from("attendances")
+      .select("*, admin:admins(id, name, email)", { count: "exact" });
     query = query.like("date", `${month}%`);
 
-    if (adminId) {
+    if (adminId && adminId !== "all") {
       query = query.eq("admin_id", adminId);
     }
 
     const { data: docs, count: total, error } = await query
       .order("date", { ascending: false })
-      .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
+      .order("created_at", { ascending: false })
+      .range(from, to);
 
     if (error) throw error;
 
@@ -365,17 +371,19 @@ export const getReport = async (req, res) => {
       };
     });
 
-    const totalNum = total || rows.length;
+    const totalNum = typeof total === "number" ? total : (docs || []).length;
+    const totalPages = Math.max(1, Math.ceil(totalNum / PAGE_SIZE) || 1);
 
     return res.json({
       data: {
         logs: rows,
         meta: {
-          page: Number(page),
+          page: currentPage,
           pageSize: PAGE_SIZE,
           total: totalNum,
-          totalPages: Math.ceil(totalNum / PAGE_SIZE),
-          hasNextPage: Number(page) < Math.ceil(totalNum / PAGE_SIZE),
+          totalPages,
+          hasNextPage: currentPage < totalPages,
+          hasPrevPage: currentPage > 1,
         },
         summary: { lateCount, earlyCount, leaveCount },
       },
@@ -523,16 +531,21 @@ export const exportFullMonth = async (req, res) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const { month } = req.query;
+    const { month, adminId } = req.query;
     if (!month) {
       return res.status(400).json({ message: "month required (YYYY-MM)" });
     }
 
-    const { data: logs, error } = await supabase
+    let query = supabase
       .from("attendances")
       .select("*, admin:admins(id, name, email, role)")
-      .like("date", `${month}%`)
-      .order("date", { ascending: true });
+      .like("date", `${month}%`);
+
+    if (adminId && adminId !== "all") {
+      query = query.eq("admin_id", adminId);
+    }
+
+    const { data: logs, error } = await query.order("date", { ascending: true });
 
     if (error) throw error;
 

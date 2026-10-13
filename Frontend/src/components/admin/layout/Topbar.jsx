@@ -53,6 +53,7 @@ export default function Topbar({
   });
 
   const dropdownRef = useRef(null);
+  const profileDropdownRef = useRef(null);
 
   // Real-time listener for notification updates
   useEffect(() => {
@@ -255,15 +256,30 @@ export default function Topbar({
     }
   }, [notificationDropdownOpen]);
 
-  // Click outside listener to close notification dropdown safely
+  // Click outside and escape key listener to close dropdowns safely
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setNotificationDropdownOpen(false);
       }
+      if (profileDropdownRef.current && !profileDropdownRef.current.contains(event.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setDropdownOpen(false);
+        setNotificationDropdownOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("touchstart", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("touchstart", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
   const unreadNotifications = allNotifications.filter((n) => !n.isRead && !n.read);
@@ -334,7 +350,7 @@ export default function Topbar({
   };
 
   return (
-    <header className="h-20 flex items-center justify-between px-3 md:px-6 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm z-10 relative w-full max-w-full">
+    <header className="h-20 flex items-center justify-between px-3 md:px-6 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm z-30 relative w-full max-w-full">
       {/* Left Section */}
       <div className="flex items-center gap-2.5 min-w-0">
         <button
@@ -461,11 +477,18 @@ export default function Topbar({
 
         {/* User Profile Dropdown */}
         <div
-          className="relative group shrink-0"
+          ref={profileDropdownRef}
+          className="relative shrink-0"
           onMouseEnter={() => setDropdownOpen(true)}
           onMouseLeave={() => setDropdownOpen(false)}
         >
-          <button className="flex items-center gap-2 px-3 py-2 rounded-lg transition hover:bg-slate-100 cursor-pointer">
+          <button
+            type="button"
+            onClick={() => setDropdownOpen((prev) => !prev)}
+            aria-expanded={dropdownOpen}
+            aria-haspopup="true"
+            className="flex items-center gap-2 px-3 py-2 rounded-lg transition hover:bg-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+          >
             <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 shadow-xs shrink-0 flex items-center justify-center bg-slate-100">
               <img
                 src={
@@ -490,12 +513,16 @@ export default function Topbar({
               </span>
               <span className="text-xs text-slate-500">{role}</span>
             </div>
-            <ChevronDown className="w-4 h-4 text-slate-600 group-hover:text-indigo-600 transition" />
+            <ChevronDown
+              className={`w-4 h-4 text-slate-600 transition-transform duration-200 ${
+                dropdownOpen ? "rotate-180 text-indigo-600" : ""
+              }`}
+            />
           </button>
 
           <div
             className={`
-              absolute right-0 top-full w-52 pt-2 transition-all duration-200 z-20
+              absolute right-0 top-full w-56 pt-2 transition-all duration-200 z-50
               ${
                 dropdownOpen
                   ? "opacity-100 translate-y-0"
@@ -503,30 +530,38 @@ export default function Topbar({
               }
             `}
           >
-            <div className="bg-white rounded-xl shadow-lg border border-slate-100 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => {
-                  onChangeTab("edit-profile");
-                  setDropdownOpen(false);
-                }}
-                className="w-full flex items-center gap-3 px-4 py-3 text-sm text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition cursor-pointer"
-              >
-                <Edit className="w-4 h-4" />
-                Edit Profile
-              </button>
+            <div className="bg-white rounded-xl shadow-xl border border-slate-200/80 overflow-hidden divide-y divide-slate-100 max-h-[80vh] overflow-y-auto">
+              <div className="px-4 py-3 bg-slate-50/80 md:hidden">
+                <p className="text-xs font-semibold text-slate-800 truncate">{adminName}</p>
+                <p className="text-[11px] text-slate-500">{role}</p>
+              </div>
+              <div className="py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeTab("edit-profile");
+                    setDropdownOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition cursor-pointer font-medium"
+                >
+                  <Edit className="w-4 h-4 text-slate-400 group-hover:text-indigo-500" />
+                  Edit Profile
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onLogout();
-                  setDropdownOpen(false);
-                }}
-                className="w-full flex items-center gap-3 px-4 py-3 text-sm text-red-700 hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                Logout
-              </button>
+              <div className="py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLogout();
+                    setDropdownOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 hover:text-red-700 transition cursor-pointer font-medium"
+                >
+                  <LogOut className="w-4 h-4 text-red-500" />
+                  Logout
+                </button>
+              </div>
             </div>
           </div>
         </div>

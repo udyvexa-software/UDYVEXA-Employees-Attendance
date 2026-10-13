@@ -1,6 +1,5 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import Select from "react-select";
 import { Calendar, ChevronLeft, ChevronRight, FileDown } from "lucide-react";
 
 import StatusBadge from "./StatusBadge";
@@ -8,9 +7,44 @@ import { safeDate } from "./normalizeTimestamp";
 import SupremeLeavesReportSection from "./SupremeLeavesReportSection";
 import SupremeHolidayReportSection from "./SupremeHolidayReportSection";
 import DailyLogRow from "./DailyLogRow";
+import SearchableDropdown from "./SearchableDropdown";
 import exportFullExcel from "./exportExcel";
 import { TableSkeleton } from "../layout/SkeletonLoader";
 import RefreshingIndicator from "../layout/RefreshingIndicator";
+
+function getPaginationRange(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+
+  const leftSiblingIndex = Math.max(currentPage - 1, 1);
+  const rightSiblingIndex = Math.min(currentPage + 1, totalPages);
+
+  const shouldShowLeftDots = leftSiblingIndex > 2;
+  const shouldShowRightDots = rightSiblingIndex < totalPages - 1;
+
+  if (!shouldShowLeftDots && shouldShowRightDots) {
+    const leftItemCount = 3 + 2;
+    const leftRange = Array.from({ length: leftItemCount }, (_, i) => i + 1);
+    return [...leftRange, "...", totalPages];
+  }
+
+  if (shouldShowLeftDots && !shouldShowRightDots) {
+    const rightItemCount = 3 + 2;
+    const rightRange = Array.from(
+      { length: rightItemCount },
+      (_, i) => totalPages - rightItemCount + i + 1
+    );
+    return [1, "...", ...rightRange];
+  }
+
+  if (shouldShowLeftDots && shouldShowRightDots) {
+    const middleRange = [leftSiblingIndex, currentPage, rightSiblingIndex];
+    return [1, "...", ...middleRange, "...", totalPages];
+  }
+
+  return Array.from({ length: totalPages }, (_, i) => i + 1);
+}
 
 export default function SupremeView({
   staffList = [],
@@ -27,54 +61,100 @@ export default function SupremeView({
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
+  const [currentPage, setCurrentPage] = useState(1);
   const [activeTab, setActiveTab] = useState("attendance");
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (
       activeTab === "attendance" &&
       staffList &&
       staffList.length > 0 &&
       (!selected ||
-        (selected !== "all" && !staffList.some((s) => s._id === selected)))
+        (selected !== "all" && !staffList.some((s) => (s._id || s.id) === selected)))
     ) {
       setSelected("all");
+      setCurrentPage(1);
     }
   }, [staffList, selected, activeTab]);
 
-  React.useEffect(() => {
+  // Fetch report with page and 10 records per page limit
+  useEffect(() => {
     if (activeTab === "attendance" && month) {
-      fetchReport(selected === "all" ? "" : selected, month, 1);
+      fetchReport(selected === "all" ? "" : selected, month, currentPage, 10);
     }
-  }, [selected, month, activeTab]);
+  }, [selected, month, currentPage, activeTab, fetchReport]);
 
-  const handlePageChange = (newPage) => {
-    if (activeTab === "attendance" && month) {
-      fetchReport(selected === "all" ? "" : selected, month, newPage);
-    }
+  const handleStaffChange = (option) => {
+    const val = option ? option.value : "all";
+    setSelected(val);
+    setCurrentPage(1);
   };
 
+  const handleMonthChange = (e) => {
+    setMonth(e.target.value);
+    setCurrentPage(1);
+  };
+
+  const totalRecords = report.meta?.total || 0;
+  const pageSize = report.meta?.pageSize || 10;
+  const totalPages = Math.max(
+    1,
+    report.meta?.totalPages || Math.ceil(totalRecords / pageSize) || 1
+  );
+
+  const handlePageChange = (newPage) => {
+    if (newPage < 1 || newPage > totalPages || newPage === currentPage) return;
+    setCurrentPage(newPage);
+  };
+
+  const startRecord = totalRecords === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const endRecord = Math.min(currentPage * pageSize, totalRecords);
+
+  const paginationRange = useMemo(() => {
+    return getPaginationRange(currentPage, totalPages);
+  }, [currentPage, totalPages]);
+
+  // Sort logs by date descending (newest date first), then by clock-in time descending
   const sortedLogs = useMemo(() => {
     if (!report.logs) return [];
-    if (selected !== "all") return report.logs;
-
     return [...report.logs].sort((a, b) => {
+      if (a.date !== b.date) {
+        return (b.date || "").localeCompare(a.date || "");
+      }
       const aIn = a.logs?.find((l) => l.type === "IN");
       const bIn = b.logs?.find((l) => l.type === "IN");
       const aTime = aIn ? safeDate(aIn.timestamp)?.getTime() || 0 : 0;
       const bTime = bIn ? safeDate(bIn.timestamp)?.getTime() || 0 : 0;
       return bTime - aTime;
     });
-  }, [report.logs, selected]);
+  }, [report.logs]);
 
-  const options = [
-    { value: "all", label: "All Staff" },
-    ...staffList.map((s) => ({
-      value: s._id,
-      label: s.name || s.email,
-    })),
-  ];
+  const options = useMemo(() => {
+    const seen = new Set();
+    const list = [{ value: "all", label: "All Staff" }];
+    (staffList || []).forEach((s) => {
+      const id = String(s._id || s.id || "").trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        list.push({
+          value: id,
+          label: s.name || s.email || "Staff Member",
+          role: s.role,
+          email: s.email,
+        });
+      }
+    });
+    return list;
+  }, [staffList]);
 
-  const selectedOption = options.find((o) => o.value === selected);
+  const selectedOption = useMemo(() => {
+    return (
+      options.find((o) => o.value === selected) || {
+        value: "all",
+        label: "All Staff",
+      }
+    );
+  }, [options, selected]);
 
   const handleExport = async () => {
     if (!month) {
@@ -101,10 +181,10 @@ export default function SupremeView({
       <div className="bg-white rounded-2xl p-2 shadow-sm border flex gap-2 mb-6 overflow-x-auto no-scrollbar whitespace-nowrap justify-start max-w-full">
         <button
           onClick={() => setActiveTab("attendance")}
-          className={`py-2 px-4 rounded-xl text-sm font-semibold transition-colors ${
-            activeTab === "attendance" ?
-              "bg-indigo-600 text-white"
-            : "text-gray-700 hover:bg-gray-100"
+          className={`py-2 px-4 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+            activeTab === "attendance"
+              ? "bg-indigo-600 text-white"
+              : "text-gray-700 hover:bg-gray-100"
           }`}
         >
           Attendance Report
@@ -112,10 +192,10 @@ export default function SupremeView({
 
         <button
           onClick={() => setActiveTab("leaves")}
-          className={`relative py-2 px-4 rounded-xl text-sm font-semibold transition-colors ${
-            activeTab === "leaves" ?
-              "bg-indigo-600 text-white"
-            : "text-gray-700 hover:bg-gray-100"
+          className={`relative py-2 px-4 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+            activeTab === "leaves"
+              ? "bg-indigo-600 text-white"
+              : "text-gray-700 hover:bg-gray-100"
           }`}
         >
           Leaves Report
@@ -128,10 +208,10 @@ export default function SupremeView({
 
         <button
           onClick={() => setActiveTab("holidays")}
-          className={`py-2 px-4 rounded-xl text-sm font-semibold transition-colors ${
-            activeTab === "holidays" ?
-              "bg-indigo-600 text-white"
-            : "text-gray-700 hover:bg-gray-100"
+          className={`py-2 px-4 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+            activeTab === "holidays"
+              ? "bg-indigo-600 text-white"
+              : "text-gray-700 hover:bg-gray-100"
           }`}
         >
           Holiday Report
@@ -141,7 +221,7 @@ export default function SupremeView({
       {activeTab === "attendance" && (
         <>
           {/* Controls */}
-          <div className="bg-white rounded-2xl p-5 shadow-sm border">
+          <div className="bg-white rounded-2xl p-5 shadow-sm border relative z-20 overflow-visible">
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
               <div>
                 <div className="flex items-center gap-3">
@@ -156,15 +236,12 @@ export default function SupremeView({
               </div>
 
               <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto ml-auto">
-                <div className="w-full sm:w-60">
-                  <Select
+                <div className="w-full sm:w-64 relative z-30">
+                  <SearchableDropdown
                     value={selectedOption}
-                    onChange={(option) =>
-                      setSelected(option ? option.value : "all")
-                    }
+                    onChange={handleStaffChange}
                     options={options}
-                    isSearchable={true}
-                    placeholder="Select Staff"
+                    placeholder="All Staff"
                   />
                 </div>
 
@@ -173,14 +250,14 @@ export default function SupremeView({
                   <input
                     type="month"
                     value={month}
-                    onChange={(e) => setMonth(e.target.value)}
-                    className="bg-transparent outline-none ml-2 text-sm w-full"
+                    onChange={handleMonthChange}
+                    className="bg-transparent outline-none ml-2 text-sm w-full cursor-pointer"
                   />
                 </div>
 
                 <button
                   onClick={handleExport}
-                  className="px-4 py-3 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-all"
+                  className="px-4 py-3 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-all cursor-pointer shrink-0"
                 >
                   <FileDown className="w-4 h-4" />
                   <span>Export Full</span>
@@ -211,7 +288,11 @@ export default function SupremeView({
                     {loading && sortedLogs.length === 0 ? (
                       <tr>
                         <td colSpan={selected === "all" ? 7 : 6} className="p-6">
-                          <TableSkeleton columns={selected === "all" ? 7 : 6} rows={5} showHeader={false} />
+                          <TableSkeleton
+                            columns={selected === "all" ? 7 : 6}
+                            rows={5}
+                            showHeader={false}
+                          />
                         </td>
                       </tr>
                     ) : sortedLogs.length > 0 ? (
@@ -238,24 +319,79 @@ export default function SupremeView({
               </table>
             </div>
 
-            <div className="p-4 border-t border-slate-200 flex items-center justify-between">
-              <div className="text-sm text-slate-500">
-                Page {report.meta?.page || 1} of {report.meta?.totalPages || 1}
+            {/* Pagination Controls */}
+            <div className="p-4 border-t border-slate-200 bg-white flex flex-col sm:flex-row items-center justify-between gap-4">
+              {/* Record Count */}
+              <div className="text-xs sm:text-sm text-slate-500 font-medium order-2 sm:order-1 text-center sm:text-left">
+                {totalRecords > 0 ? (
+                  <>
+                    Showing <span className="font-semibold text-slate-700">{startRecord}</span>–
+                    <span className="font-semibold text-slate-700">{endRecord}</span> of{" "}
+                    <span className="font-semibold text-slate-700">{totalRecords}</span> records
+                  </>
+                ) : (
+                  "Showing 0 records"
+                )}
               </div>
-              <div className="flex gap-2 items-center">
+
+              {/* Navigation Controls */}
+              <div className="flex items-center gap-1 sm:gap-1.5 order-1 sm:order-2 flex-wrap justify-center">
+                {/* Previous Button */}
                 <button
-                  disabled={(report.meta?.page || 1) <= 1}
-                  onClick={() => handlePageChange((report.meta?.page || 1) - 1)}
-                  className="p-2 rounded-md bg-slate-100 hover:bg-slate-200 disabled:opacity-50"
+                  type="button"
+                  disabled={currentPage <= 1 || loading}
+                  onClick={() => handlePageChange(currentPage - 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
+                  aria-label="Previous Page"
                 >
-                  <ChevronLeft className="w-5 h-5" />
+                  <ChevronLeft className="w-4 h-4" />
+                  <span className="hidden sm:inline">Previous</span>
                 </button>
+
+                {/* Page Numbers */}
+                <div className="flex items-center gap-1">
+                  {paginationRange.map((pageNumber, idx) => {
+                    if (pageNumber === "...") {
+                      return (
+                        <span
+                          key={`ellipsis-${idx}`}
+                          className="w-8 h-8 flex items-center justify-center text-xs text-slate-400 select-none"
+                        >
+                          …
+                        </span>
+                      );
+                    }
+
+                    const isCurrent = pageNumber === currentPage;
+                    return (
+                      <button
+                        key={`page-${pageNumber}`}
+                        type="button"
+                        onClick={() => handlePageChange(pageNumber)}
+                        disabled={loading}
+                        aria-current={isCurrent ? "page" : undefined}
+                        className={`w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer flex items-center justify-center ${
+                          isCurrent
+                            ? "bg-indigo-600 text-white shadow-xs"
+                            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent"
+                        }`}
+                      >
+                        {pageNumber}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Next Button */}
                 <button
-                  disabled={!report.meta?.hasNextPage}
-                  onClick={() => handlePageChange((report.meta?.page || 1) + 1)}
-                  className="p-2 rounded-md bg-slate-100 hover:bg-slate-200 disabled:opacity-50"
+                  type="button"
+                  disabled={currentPage >= totalPages || loading}
+                  onClick={() => handlePageChange(currentPage + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
+                  aria-label="Next Page"
                 >
-                  <ChevronRight className="w-5 h-5" />
+                  <span className="hidden sm:inline">Next</span>
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>

@@ -107,8 +107,9 @@ export default function useAttendanceActions({ baseUrl, token, admin }) {
   }, [userKey]);
 
   const fetchReport = useCallback(
-    async (adminId, month, page = 1) => {
-      const cacheKey = `attendance:report:${adminId || "all"}:${month}:${page}`;
+    async (adminId, month, page = 1, limit = 10) => {
+      const adminParam = adminId && adminId !== "all" ? adminId : "";
+      const cacheKey = `attendance:report:${adminParam || "all"}:${month}:${page}:${limit}`;
       const cached = getCache(cacheKey, userKey);
 
       if (cached) {
@@ -123,7 +124,7 @@ export default function useAttendanceActions({ baseUrl, token, admin }) {
 
       try {
         const repRes = await axios.get(
-          `${baseUrl}/report?adminId=${adminId}&month=${month}&page=${page}`
+          `${baseUrl}/report?adminId=${adminParam}&month=${month}&page=${page}&limit=${limit}`
         );
         const report = repRes.data?.data || { logs: [], meta: {}, summary: {} };
         setCache(cacheKey, report, userKey);

@@ -112,7 +112,7 @@ export const getSupremeAdmins = async (req, res) => {
       .from("admins")
       .select("*")
       .eq("role", "Supreme")
-      .order("created_at", { ascending: false });
+      .order("name", { ascending: true });
 
     if (error) throw error;
     res.json({ data: (admins || []).map(formatAdminRecord) });
@@ -128,7 +128,7 @@ export const getAdmins = async (req, res) => {
     const { data: admins, error } = await supabase
       .from("admins")
       .select("*")
-      .order("created_at", { ascending: false });
+      .order("name", { ascending: true });
 
     if (error) throw error;
     res.json({ data: (admins || []).map(formatAdminRecord) });
@@ -144,7 +144,7 @@ export const getSubordinates = async (req, res) => {
     const { data: admins, error } = await supabase
       .from("admins")
       .select("id, name, role")
-      .order("created_at", { ascending: false });
+      .order("name", { ascending: true });
 
     if (error) throw error;
 
@@ -175,7 +175,7 @@ export const getAssigners = async (req, res) => {
     const { data: admins, error } = await supabase
       .from("admins")
       .select("id, name, role")
-      .order("created_at", { ascending: false });
+      .order("name", { ascending: true });
 
     if (error) throw error;
 
