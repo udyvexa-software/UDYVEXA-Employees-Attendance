@@ -89,24 +89,43 @@ export const getDailyUpdates = async (req, res) => {
 export const getAllDailyUpdates = async (req, res) => {
   try {
     if (req.admin?.role !== "Supreme") {
+      console.warn(`[DailyUpdates Diagnostic] Unauthorized access attempt by role: ${req.admin?.role}`);
       return res.status(403).json({ message: "Not authorized" });
     }
 
     const { adminId, startDate, endDate } = req.query;
+    console.log(`[DailyUpdates Diagnostic] Query received: adminId='${adminId || ""}', startDate='${startDate || ""}', endDate='${endDate || ""}'`);
+
     let query = supabase.from("daily_task_updates").select("*, admin:admins(id, name)");
 
-    if (adminId) {
-      query = query.eq("user_id", adminId);
+    if (adminId && adminId !== "all" && adminId !== "undefined" && adminId !== "null" && adminId.trim() !== "") {
+      query = query.eq("user_id", adminId.trim());
     }
-    if (startDate && endDate) {
-      query = query.gte("date", new Date(startDate).toISOString()).lte("date", new Date(endDate).toISOString());
+
+    if (startDate && startDate.trim() !== "") {
+      const d = new Date(startDate.includes("T") ? startDate : `${startDate}T00:00:00.000Z`);
+      if (!isNaN(d.getTime())) {
+        query = query.gte("date", d.toISOString());
+      }
+    }
+    if (endDate && endDate.trim() !== "") {
+      const d = new Date(endDate.includes("T") ? endDate : `${endDate}T23:59:59.999Z`);
+      if (!isNaN(d.getTime())) {
+        query = query.lte("date", d.toISOString());
+      }
     }
 
     const { data: updates, error } = await query.order("date", { ascending: false });
-    if (error) throw error;
+    if (error) {
+      console.error("[DailyUpdates Diagnostic] Supabase query error:", error);
+      throw error;
+    }
 
-    res.json((updates || []).map(formatDailyUpdate));
+    const formatted = (updates || []).map(formatDailyUpdate);
+    console.log(`[DailyUpdates Diagnostic] Returning ${formatted.length} records. (adminId='${adminId || "ALL"}')`);
+    res.json(formatted);
   } catch (error) {
+    console.error("[DailyUpdates Diagnostic] Server error:", error.message);
     res.status(500).json({ message: error.message });
   }
 };
@@ -175,11 +194,20 @@ export const exportDailyUpdates = async (req, res) => {
 
     let query = supabase.from("daily_task_updates").select("*, admin:admins(id, name)");
 
-    if (adminId) {
-      query = query.eq("user_id", adminId);
+    if (adminId && adminId !== "all" && adminId !== "undefined" && adminId !== "null" && adminId.trim() !== "") {
+      query = query.eq("user_id", adminId.trim());
     }
-    if (startDate && endDate) {
-      query = query.gte("date", new Date(startDate).toISOString()).lte("date", new Date(endDate).toISOString());
+    if (startDate && startDate.trim() !== "") {
+      const d = new Date(startDate.includes("T") ? startDate : `${startDate}T00:00:00.000Z`);
+      if (!isNaN(d.getTime())) {
+        query = query.gte("date", d.toISOString());
+      }
+    }
+    if (endDate && endDate.trim() !== "") {
+      const d = new Date(endDate.includes("T") ? endDate : `${endDate}T23:59:59.999Z`);
+      if (!isNaN(d.getTime())) {
+        query = query.lte("date", d.toISOString());
+      }
     }
 
     const { data: updates, error } = await query.order("date", { ascending: false });

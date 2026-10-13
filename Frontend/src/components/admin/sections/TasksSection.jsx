@@ -23,7 +23,6 @@ import SearchableDropdown from "../attendance/SearchableDropdown";
 import { DotLottieReact } from "@lottiefiles/dotlottie-react";
 import boo from "../../../assets/lottiefiles/empty_ghost.lottie";
 import CreateDailyUpdateModal from "../tasks/CreateDailyUpdateModal";
-import Select from "react-select";
 import { utils, writeFile } from "xlsx";
 
 import { getCache, setCache } from "../../../utils/apiCache";
@@ -101,6 +100,9 @@ const TasksSection = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAdmin, setSelectedAdmin] = useState(null);
   const [allDailyUpdates, setAllDailyUpdates] = useState([]);
+  const [isDailyUpdatesLoading, setIsDailyUpdatesLoading] = useState(false);
+  const [dailyUpdatesError, setDailyUpdatesError] = useState(null);
+  const dailyUpdatesFetchIdRef = useRef(0);
   const [
     selectedAdminForDailyUpdates,
     setSelectedAdminForDailyUpdates,
@@ -169,6 +171,9 @@ const TasksSection = ({
             }
           });
 
+          // Sort alphabetically by name
+          uniqueAdmins.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+
           const userMap = uniqueAdmins.reduce((acc, u) => {
             acc[u._id || u.id] = u.name;
             return acc;
@@ -178,6 +183,8 @@ const TasksSection = ({
           const adminOptions = uniqueAdmins.map((a) => ({
             value: a._id || a.id,
             label: a.name,
+            email: a.email,
+            role: a.role,
           }));
           const adminList = [{ value: "all", label: "All Staff" }, ...adminOptions];
           setAdmins(adminList);
@@ -360,21 +367,57 @@ const TasksSection = ({
   // Separate effect for Supreme Daily Updates filtering
   useEffect(() => {
     if (role === "Supreme") {
+      const fetchId = ++dailyUpdatesFetchIdRef.current;
+      setIsDailyUpdatesLoading(true);
+      setDailyUpdatesError(null);
+
+      const adminVal =
+        typeof selectedAdminForDailyUpdates === "object"
+          ? selectedAdminForDailyUpdates?.value
+          : selectedAdminForDailyUpdates;
+      const filterAdminId = !adminVal || adminVal === "all" ? "" : adminVal;
+
+      console.log("[DailyUpdates Diagnostic] Requesting updates:", {
+        filterAdminId,
+        selectedOption: selectedAdminForDailyUpdates,
+        startDate: dateRange.startDate,
+        endDate: dateRange.endDate,
+      });
+
       axios
         .get("/daily-updates/all", {
           params: {
-            adminId:
-              selectedAdminForDailyUpdates.value === "all"
-                ? ""
-                : selectedAdminForDailyUpdates.value,
+            adminId: filterAdminId,
             startDate: dateRange.startDate,
             endDate: dateRange.endDate,
           },
         })
         .then((res) => {
-          setAllDailyUpdates(ensureArray(res.data));
+          if (fetchId !== dailyUpdatesFetchIdRef.current) return;
+          const records = ensureArray(res.data);
+          console.log("[DailyUpdates Diagnostic] Received records:", {
+            count: records.length,
+            records: records.map((r) => ({
+              id: r._id || r.id,
+              author: r.adminId?.name || r.createdBy,
+              assignedBy: r.assignedBy,
+              date: r.date,
+            })),
+          });
+          setAllDailyUpdates(records);
         })
-        .catch((err) => console.error("Failed to fetch daily updates", err));
+        .catch((err) => {
+          if (fetchId !== dailyUpdatesFetchIdRef.current) return;
+          console.error("[DailyUpdates Diagnostic] Failed to fetch daily updates", err);
+          setDailyUpdatesError(
+            err.response?.data?.message || "Failed to load daily updates. Please try again."
+          );
+        })
+        .finally(() => {
+          if (fetchId === dailyUpdatesFetchIdRef.current) {
+            setIsDailyUpdatesLoading(false);
+          }
+        });
     }
   }, [role, selectedAdminForDailyUpdates, dateRange]);
 
@@ -553,10 +596,10 @@ const TasksSection = ({
   const handleExport = () => {
     const dataToExport = allDailyUpdates.map((update) => ({
       Date: formatDate(update.date),
-      Name: update.adminId.name,
-      "Assigned By": update.assignedBy,
-      "Task Details": update.taskDetails,
-      Comments: update.comments,
+      Name: update.adminId?.name || "Staff Member",
+      "Assigned By": update.assignedBy || "",
+      "Task Details": update.taskDetails || "",
+      Comments: update.comments || "",
     }));
 
     const ws = utils.json_to_sheet(dataToExport);
@@ -800,7 +843,7 @@ const TasksSection = ({
         {activeTab === "assignTasks" && <AssignTaskView />}
         {activeTab === "dailyUpdates" && (
           <div>
-            <div className="bg-white rounded-2xl p-5 shadow-sm border mb-6">
+            <div className="bg-white rounded-2xl p-5 shadow-sm border mb-6 relative z-20 overflow-visible">
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                 <div>
                   <h3 className="text-xl font-bold text-slate-800">
@@ -811,15 +854,16 @@ const TasksSection = ({
                   </p>
                 </div>
                 <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto ml-auto">
-                  <div className="w-full sm:w-60">
-                    <Select
+                  <div className="w-full sm:w-64 relative z-30">
+                    <SearchableDropdown
                       value={selectedAdminForDailyUpdates}
-                      onChange={setSelectedAdminForDailyUpdates}
+                      onChange={(opt) =>
+                        setSelectedAdminForDailyUpdates(
+                          opt || { value: "all", label: "All Staff" }
+                        )
+                      }
                       options={admins}
-                      isSearchable={true}
-                      placeholder="Select Staff"
-                      className="react-select-container"
-                      classNamePrefix="react-select"
+                      placeholder="All Staff"
                     />
                   </div>
                   <div className="flex items-center bg-white px-3 py-2 rounded-lg border w-full sm:w-auto">
@@ -846,7 +890,7 @@ const TasksSection = ({
                   </div>
                   <button
                     onClick={handleExport}
-                    className="px-4 py-3 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-all"
+                    className="px-4 py-3 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-all cursor-pointer shrink-0"
                   >
                     <FileDown className="w-4 h-4" />
                     <span>Export</span>
@@ -872,44 +916,71 @@ const TasksSection = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {allDailyUpdates.map((update) => (
-                    <tr
-                      key={update._id || update.id}
-                      className="border-t border-slate-100 hover:bg-slate-50"
-                    >
-                      <td className="p-3 text-slate-600">
-                        {formatDate(update.date)}
+                  {isDailyUpdatesLoading ? (
+                    <tr>
+                      <td colSpan="6" className="p-8 text-center text-slate-500">
+                        <div className="flex items-center justify-center gap-2">
+                          <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+                          <span>Loading daily updates...</span>
+                        </div>
                       </td>
-                      <td className="p-3 font-medium text-slate-800">
-                        {update.adminId?.name || "Staff Member"}
-                      </td>
-                      <td className="p-3 text-slate-600">
-                        {update.assignedBy || "Admin"}
-                      </td>
-                      <td className="p-3 text-slate-600">
-                        {update.taskDetails}
-                      </td>
-                      <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
-                      <td className="p-3 text-center">
+                    </tr>
+                  ) : dailyUpdatesError ? (
+                    <tr>
+                      <td colSpan="6" className="p-8 text-center text-red-500">
+                        <p className="font-medium">{dailyUpdatesError}</p>
                         <button
-                          onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
-                          className="text-red-500 hover:text-red-700 p-1"
-                          title="Delete Record"
+                          onClick={() => {
+                            setSelectedAdminForDailyUpdates((prev) => ({ ...prev }));
+                          }}
+                          className="mt-2 inline-flex items-center text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
                         >
-                          <Trash2 size={18} />
+                          Retry
                         </button>
                       </td>
                     </tr>
-                  ))}
-                  {allDailyUpdates.length === 0 && (
-                    <tr>
-                      <td
-                        colSpan="5"
-                        className="p-8 text-center text-slate-500"
-                      >
-                        No records for this selection.
-                      </td>
-                    </tr>
+                  ) : (
+                    <>
+                      {allDailyUpdates.map((update) => (
+                        <tr
+                          key={update._id || update.id}
+                          className="border-t border-slate-100 hover:bg-slate-50"
+                        >
+                          <td className="p-3 text-slate-600">
+                            {formatDate(update.date)}
+                          </td>
+                          <td className="p-3 font-medium text-slate-800">
+                            {update.adminId?.name || "Staff Member"}
+                          </td>
+                          <td className="p-3 text-slate-600">
+                            {update.assignedBy || "Admin"}
+                          </td>
+                          <td className="p-3 text-slate-600">
+                            {update.taskDetails}
+                          </td>
+                          <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
+                          <td className="p-3 text-center">
+                            <button
+                              onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
+                              className="text-red-500 hover:text-red-700 p-1 cursor-pointer"
+                              title="Delete Record"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {allDailyUpdates.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan="6"
+                            className="p-8 text-center text-slate-500"
+                          >
+                            No records for this selection.
+                          </td>
+                        </tr>
+                      )}
+                    </>
                   )}
                 </tbody>
               </table>
