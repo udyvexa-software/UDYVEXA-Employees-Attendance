@@ -73,6 +73,7 @@ const TasksSection = ({
   selectedTask,
   setSelectedTask,
 }) => {
+  const isSupremeAdmin = role === "Supreme" || admin?.role === "Supreme";
   const userKey = admin?._id || admin?.email || "global";
   const cacheKey = `tasks:${role}:${userKey}`;
   const initialCache = getCache(cacheKey, userKey);
@@ -912,13 +913,15 @@ const TasksSection = ({
                       Task Details
                     </th>
                     <th className="p-3 text-left font-semibold">Comments</th>
-                    <th className="p-3 text-center font-semibold">Actions</th>
+                    {!isSupremeAdmin && (
+                      <th className="p-3 text-center font-semibold">Actions</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
                   {isDailyUpdatesLoading ? (
                     <tr>
-                      <td colSpan="6" className="p-8 text-center text-slate-500">
+                      <td colSpan={isSupremeAdmin ? 5 : 6} className="p-8 text-center text-slate-500">
                         <div className="flex items-center justify-center gap-2">
                           <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
                           <span>Loading daily updates...</span>
@@ -927,7 +930,7 @@ const TasksSection = ({
                     </tr>
                   ) : dailyUpdatesError ? (
                     <tr>
-                      <td colSpan="6" className="p-8 text-center text-red-500">
+                      <td colSpan={isSupremeAdmin ? 5 : 6} className="p-8 text-center text-red-500">
                         <p className="font-medium">{dailyUpdatesError}</p>
                         <button
                           onClick={() => {
@@ -946,7 +949,7 @@ const TasksSection = ({
                           key={update._id || update.id}
                           className="border-t border-slate-100 hover:bg-slate-50"
                         >
-                          <td className="p-3 text-slate-600">
+                          <td className="p-3 text-slate-600 whitespace-nowrap">
                             {formatDate(update.date)}
                           </td>
                           <td className="p-3 font-medium text-slate-800">
@@ -959,21 +962,23 @@ const TasksSection = ({
                             {update.taskDetails}
                           </td>
                           <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
-                          <td className="p-3 text-center">
-                            <button
-                              onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
-                              className="text-red-500 hover:text-red-700 p-1 cursor-pointer"
-                              title="Delete Record"
-                            >
-                              <Trash2 size={18} />
-                            </button>
-                          </td>
+                          {!isSupremeAdmin && (
+                            <td className="p-3 text-center">
+                              <button
+                                onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
+                                className="text-red-500 hover:text-red-700 p-1 cursor-pointer"
+                                title="Delete Record"
+                              >
+                                <Trash2 size={18} />
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                       {allDailyUpdates.length === 0 && (
                         <tr>
                           <td
-                            colSpan="6"
+                            colSpan={isSupremeAdmin ? 5 : 6}
                             className="p-8 text-center text-slate-500"
                           >
                             No records for this selection.
