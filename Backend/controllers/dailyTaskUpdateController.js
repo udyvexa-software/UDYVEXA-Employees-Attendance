@@ -72,12 +72,36 @@ export const createDailyUpdate = async (req, res) => {
 export const getDailyUpdates = async (req, res) => {
   try {
     const adminId = req.admin?.id || req.admin?._id;
+    const { page, limit } = req.query;
 
-    const { data: updates, error } = await supabase
+    let query = supabase
       .from("daily_task_updates")
-      .select("*, admin:admins(id, name)")
+      .select("*, admin:admins(id, name)", { count: page && limit ? "exact" : undefined })
       .eq("user_id", adminId)
-      .order("date", { ascending: false });
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (page && limit) {
+      const pageNum = Math.max(1, parseInt(page, 10) || 1);
+      const limitNum = Math.max(1, parseInt(limit, 10) || 10);
+      const from = (pageNum - 1) * limitNum;
+      const to = from + limitNum - 1;
+
+      const { data: updates, count, error } = await query.range(from, to);
+      if (error) throw error;
+
+      return res.json({
+        updates: (updates || []).map(formatDailyUpdate),
+        meta: {
+          page: pageNum,
+          pageSize: limitNum,
+          total: count || 0,
+          totalPages: Math.max(1, Math.ceil((count || 0) / limitNum)),
+        },
+      });
+    }
+
+    const { data: updates, error } = await query;
 
     if (error) throw error;
     res.json((updates || []).map(formatDailyUpdate));
@@ -133,8 +157,9 @@ export const getAllDailyUpdates = async (req, res) => {
 export const updateDailyUpdate = async (req, res) => {
   try {
     const { id } = req.params;
-    const { assignedBy, taskDetails, comments, summary } = req.body;
+    const { date, assignedBy, taskDetails, comments, summary } = req.body;
     const adminId = req.admin?.id || req.admin?._id;
+    const isSupreme = req.admin?.role === "Supreme";
 
     const taskText = taskDetails || summary || "";
     const payloadSummary = JSON.stringify({
@@ -143,23 +168,39 @@ export const updateDailyUpdate = async (req, res) => {
       comments: comments || "",
     });
 
-    const { data: updated, error } = await supabase
+    const updatePayload = {
+      summary: payloadSummary,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (date) {
+      const d = new Date(date.includes("T") ? date : `${date}T00:00:00.000Z`);
+      if (!isNaN(d.getTime())) {
+        updatePayload.date = d.toISOString();
+      }
+    }
+
+    let query = supabase
       .from("daily_task_updates")
-      .update({
-        summary: payloadSummary,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id)
-      .eq("user_id", adminId)
+      .update(updatePayload)
+      .eq("id", id);
+
+    if (!isSupreme) {
+      query = query.eq("user_id", adminId);
+    }
+
+    const { data: updated, error } = await query
       .select("*, admin:admins(id, name)")
       .single();
 
     if (error || !updated) {
+      console.error("[DailyUpdates Error] updateDailyUpdate failed:", error);
       return res.status(404).json({ message: "Update not found or not authorized" });
     }
 
     res.json(formatDailyUpdate(updated));
   } catch (error) {
+    console.error("[DailyUpdates Error] updateDailyUpdate server error:", error);
     res.status(500).json({ message: error.message });
   }
 };

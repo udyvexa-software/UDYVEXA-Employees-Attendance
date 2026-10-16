@@ -14,6 +14,8 @@ import {
   MessageSquare,
   Clock,
   Send,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import CreateTaskModal from "../tasks/CreateTaskModal";
 import RequestModal from "../tasks/RequestModal";
@@ -66,6 +68,42 @@ const ensureArray = (val) => {
   return [];
 };
 
+const DAILY_UPDATES_PAGE_SIZE = 10;
+
+function getPaginationRange(currentPage, totalPages) {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+
+  const leftSiblingIndex = Math.max(currentPage - 1, 1);
+  const rightSiblingIndex = Math.min(currentPage + 1, totalPages);
+
+  const shouldShowLeftDots = leftSiblingIndex > 2;
+  const shouldShowRightDots = rightSiblingIndex < totalPages - 1;
+
+  if (!shouldShowLeftDots && shouldShowRightDots) {
+    const leftItemCount = 3 + 2;
+    const leftRange = Array.from({ length: leftItemCount }, (_, i) => i + 1);
+    return [...leftRange, "...", totalPages];
+  }
+
+  if (shouldShowLeftDots && !shouldShowRightDots) {
+    const rightItemCount = 3 + 2;
+    const rightRange = Array.from(
+      { length: rightItemCount },
+      (_, i) => totalPages - rightItemCount + i + 1
+    );
+    return [1, "...", ...rightRange];
+  }
+
+  if (shouldShowLeftDots && shouldShowRightDots) {
+    const middleRange = [leftSiblingIndex, currentPage, rightSiblingIndex];
+    return [1, "...", ...middleRange, "...", totalPages];
+  }
+
+  return Array.from({ length: totalPages }, (_, i) => i + 1);
+}
+
 const TasksSection = ({
   role,
   admin,
@@ -97,6 +135,7 @@ const TasksSection = ({
   const [currentRequestTask, setCurrentRequestTask] = useState(null);
   const [isCreateUpdateModalOpen, setIsCreateUpdateModalOpen] = useState(false);
   const [editingUpdate, setEditingUpdate] = useState(null);
+  const [dailyUpdatesPage, setDailyUpdatesPage] = useState(1);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAdmin, setSelectedAdmin] = useState(null);
@@ -448,12 +487,23 @@ const TasksSection = ({
 
   const handleUpdateCreated = (newUpdate) => {
     setDailyUpdates((prevUpdates) => [newUpdate, ...prevUpdates]);
+    setAllDailyUpdates((prevUpdates) => [newUpdate, ...prevUpdates]);
+    setDailyUpdatesPage(1);
   };
 
   const handleUpdateEdited = (editedUpdate) => {
+    if (!editedUpdate) return;
+    const targetId = String(editedUpdate._id || editedUpdate.id);
+
     setDailyUpdates((prevUpdates) =>
       prevUpdates.map((update) =>
-        update._id === editedUpdate._id ? editedUpdate : update
+        String(update._id || update.id) === targetId ? { ...update, ...editedUpdate } : update
+      )
+    );
+
+    setAllDailyUpdates((prevUpdates) =>
+      prevUpdates.map((update) =>
+        String(update._id || update.id) === targetId ? { ...update, ...editedUpdate } : update
       )
     );
   };
@@ -500,13 +550,71 @@ const TasksSection = ({
     if (window.confirm("Are you sure you want to delete this daily update record?")) {
       try {
         await axios.delete(`/daily-updates/${updateId}`);
-        setDailyUpdates((prev) => prev.filter((u) => u._id !== updateId && u.id !== updateId));
+        setDailyUpdates((prev) => {
+          const nextUpdates = prev.filter((u) => u._id !== updateId && u.id !== updateId);
+          const nextTotalPages = Math.max(1, Math.ceil(nextUpdates.length / DAILY_UPDATES_PAGE_SIZE));
+          setDailyUpdatesPage((curr) => Math.min(curr, nextTotalPages));
+          return nextUpdates;
+        });
         setAllDailyUpdates((prev) => prev.filter((u) => u._id !== updateId && u.id !== updateId));
       } catch (err) {
         console.error("Failed to delete daily update", err);
         alert("Could not delete daily update.");
       }
     }
+  };
+
+  // --- MY TASKS DAILY UPDATES PAGINATION & SORTING ---
+  const sortedDailyUpdates = useMemo(() => {
+    const list = ensureArray(dailyUpdates);
+    return [...list].sort((a, b) => {
+      const timeA = a?.date ? new Date(a.date).getTime() : 0;
+      const timeB = b?.date ? new Date(b.date).getTime() : 0;
+      const validA = !isNaN(timeA) ? timeA : 0;
+      const validB = !isNaN(timeB) ? timeB : 0;
+      if (validB !== validA) return validB - validA;
+      const createdA = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const createdB = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+      const validCreatedA = !isNaN(createdA) ? createdA : 0;
+      const validCreatedB = !isNaN(createdB) ? createdB : 0;
+      return validCreatedB - validCreatedA;
+    });
+  }, [dailyUpdates]);
+
+  const totalDailyUpdateRecords = sortedDailyUpdates.length;
+  const totalDailyUpdatePages = Math.max(
+    1,
+    Math.ceil(totalDailyUpdateRecords / DAILY_UPDATES_PAGE_SIZE)
+  );
+
+  useEffect(() => {
+    if (dailyUpdatesPage > totalDailyUpdatePages) {
+      setDailyUpdatesPage(totalDailyUpdatePages);
+    }
+  }, [dailyUpdatesPage, totalDailyUpdatePages]);
+
+  const safeDailyUpdatesPage = Math.min(
+    Math.max(1, dailyUpdatesPage),
+    totalDailyUpdatePages
+  );
+  const startDailyUpdatesIndex = (safeDailyUpdatesPage - 1) * DAILY_UPDATES_PAGE_SIZE;
+  const paginatedDailyUpdates = sortedDailyUpdates.slice(
+    startDailyUpdatesIndex,
+    startDailyUpdatesIndex + DAILY_UPDATES_PAGE_SIZE
+  );
+  const startRecordDailyUpdates = totalDailyUpdateRecords === 0 ? 0 : startDailyUpdatesIndex + 1;
+  const endRecordDailyUpdates = Math.min(
+    startDailyUpdatesIndex + DAILY_UPDATES_PAGE_SIZE,
+    totalDailyUpdateRecords
+  );
+
+  const dailyUpdatesPaginationRange = useMemo(() => {
+    return getPaginationRange(safeDailyUpdatesPage, totalDailyUpdatePages);
+  }, [safeDailyUpdatesPage, totalDailyUpdatePages]);
+
+  const handleDailyUpdatesPageChange = (newPage) => {
+    if (newPage < 1 || newPage > totalDailyUpdatePages || newPage === safeDailyUpdatesPage) return;
+    setDailyUpdatesPage(newPage);
   };
 
   const filteredTasks = useMemo(() => {
@@ -815,6 +923,17 @@ const TasksSection = ({
           onConfirm={confirmDeleteTask}
           taskTitle={taskToDelete?.title}
         />
+        <CreateDailyUpdateModal
+          isOpen={isCreateUpdateModalOpen}
+          onClose={() => {
+            setIsCreateUpdateModalOpen(false);
+            setEditingUpdate(null);
+          }}
+          onUpdateCreated={handleUpdateCreated}
+          onUpdateEdited={handleUpdateEdited}
+          admin={admin}
+          existingUpdate={editingUpdate}
+        />
 
         <header className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
           <h1 className="text-3xl font-bold text-slate-800">Task Management</h1>
@@ -964,13 +1083,22 @@ const TasksSection = ({
                           <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
                           {!isSupremeAdmin && (
                             <td className="p-3 text-center">
-                              <button
-                                onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
-                                className="text-red-500 hover:text-red-700 p-1 cursor-pointer"
-                                title="Delete Record"
-                              >
-                                <Trash2 size={18} />
-                              </button>
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  onClick={() => openEditUpdateModal(update)}
+                                  className="text-slate-500 hover:text-indigo-600 p-1 cursor-pointer transition-colors"
+                                  title="Edit Update"
+                                >
+                                  <Pencil size={18} />
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
+                                  className="text-red-500 hover:text-red-700 p-1 cursor-pointer transition-colors"
+                                  title="Delete Record"
+                                >
+                                  <Trash2 size={18} />
+                                </button>
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -1378,69 +1506,177 @@ const TasksSection = ({
                 <span>Update Sheet</span>
               </button>
             </div>
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-800 text-white">
-                  <tr>
-                    <th className="p-3 text-left font-semibold">Date</th>
-                    <th className="p-3 text-left font-semibold">
-                      Assigned By
-                    </th>
-                    <th className="p-3 text-left font-semibold">
-                      Task Details
-                    </th>
-                    <th className="p-3 text-left font-semibold">Comments</th>
-                    <th className="p-3 text-left font-semibold">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {dailyUpdates.map((update) => (
-                    <tr
-                      key={update._id || update.id}
-                      className="border-t border-slate-100 hover:bg-slate-50"
-                    >
-                      <td className="p-3 text-slate-600">
-                        {formatDate(update.date)}
-                      </td>
-                      <td className="p-3 text-slate-600 font-medium">
-                        {update.assignedBy || "Admin"}
-                      </td>
-                      <td className="p-3 font-medium text-slate-800">
-                        {update.taskDetails}
-                      </td>
-                      <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
-                      <td className="p-3">
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => openEditUpdateModal(update)}
-                            className="text-slate-500 hover:text-indigo-600 p-1"
-                            title="Edit Update"
-                          >
-                            <Pencil size={18} />
-                          </button>
-                          <button
-                            onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
-                            className="text-red-500 hover:text-red-700 p-1 transition-colors"
-                            title="Delete Update"
-                          >
-                            <Trash2 size={18} />
-                          </button>
-                        </div>
-                      </td>
+            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-800 text-white">
+                    <tr>
+                      <th className="p-3 text-left font-semibold">Date</th>
+                      <th className="p-3 text-left font-semibold">
+                        Assigned By
+                      </th>
+                      <th className="p-3 text-left font-semibold">
+                        Task Details
+                      </th>
+                      <th className="p-3 text-left font-semibold">Comments</th>
+                      <th className="p-3 text-left font-semibold">Actions</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              {dailyUpdates.length === 0 && (
-                <div className="text-center py-16 bg-slate-50 rounded-lg">
-                  <h3 className="text-lg font-semibold text-slate-700">
-                    No daily updates yet.
-                  </h3>
-                  <p className="text-slate-500 mt-1">
-                    Click "Update Sheet" to add your first update.
-                  </p>
+                  </thead>
+                  <tbody>
+                    {paginatedDailyUpdates.map((update) => (
+                      <tr
+                        key={update._id || update.id}
+                        className="border-t border-slate-100 hover:bg-slate-50 transition-colors"
+                      >
+                        <td className="p-3 text-slate-600 whitespace-nowrap">
+                          {formatDate(update.date)}
+                        </td>
+                        <td className="p-3 text-slate-600 font-medium whitespace-nowrap">
+                          {update.assignedBy || "Admin"}
+                        </td>
+                        <td className="p-3 font-medium text-slate-800">
+                          {update.taskDetails}
+                        </td>
+                        <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
+                        <td className="p-3 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => openEditUpdateModal(update)}
+                              className="text-slate-500 hover:text-indigo-600 p-1 rounded hover:bg-slate-100 transition cursor-pointer"
+                              title="Edit Update"
+                            >
+                              <Pencil size={18} />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteDailyUpdate(update._id || update.id)}
+                              className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 transition cursor-pointer"
+                              title="Delete Update"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {sortedDailyUpdates.length === 0 && (
+                  <div className="text-center py-16 bg-slate-50 rounded-lg">
+                    <h3 className="text-lg font-semibold text-slate-700">
+                      No daily updates yet.
+                    </h3>
+                    <p className="text-slate-500 mt-1">
+                      Click "Update Sheet" to add your first update.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Pagination Controls */}
+              <div className="p-4 border-t border-slate-200 bg-white flex flex-col sm:flex-row items-center justify-between gap-4">
+                {/* Record Count */}
+                <div className="text-xs sm:text-sm text-slate-500 font-medium order-2 sm:order-1 text-center sm:text-left">
+                  {totalDailyUpdateRecords > 0 ? (
+                    <>
+                      Showing <span className="font-semibold text-slate-700">{startRecordDailyUpdates}</span>–
+                      <span className="font-semibold text-slate-700">{endRecordDailyUpdates}</span> of{" "}
+                      <span className="font-semibold text-slate-700">{totalDailyUpdateRecords}</span> records
+                    </>
+                  ) : (
+                    "Showing 0 records"
+                  )}
                 </div>
-              )}
+
+                {/* Navigation Controls */}
+                {totalDailyUpdatePages > 1 ? (
+                  <div className="flex items-center gap-1 sm:gap-1.5 order-1 sm:order-2 flex-wrap justify-center">
+                    {/* Previous Button */}
+                    <button
+                      type="button"
+                      disabled={safeDailyUpdatesPage <= 1}
+                      onClick={() => handleDailyUpdatesPageChange(safeDailyUpdatesPage - 1)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
+                      aria-label="Previous Page"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      <span className="hidden sm:inline">Previous</span>
+                    </button>
+
+                    {/* Page Numbers */}
+                    <div className="flex items-center gap-1">
+                      {dailyUpdatesPaginationRange.map((pageNumber, idx) => {
+                        if (pageNumber === "...") {
+                          return (
+                            <span
+                              key={`ellipsis-${idx}`}
+                              className="w-8 h-8 flex items-center justify-center text-xs text-slate-400 select-none"
+                            >
+                              …
+                            </span>
+                          );
+                        }
+
+                        const isCurrent = pageNumber === safeDailyUpdatesPage;
+                        return (
+                          <button
+                            key={`page-${pageNumber}`}
+                            type="button"
+                            onClick={() => handleDailyUpdatesPageChange(pageNumber)}
+                            aria-current={isCurrent ? "page" : undefined}
+                            className={`w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer flex items-center justify-center ${
+                              isCurrent
+                                ? "bg-indigo-600 text-white shadow-xs"
+                                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent"
+                            }`}
+                          >
+                            {pageNumber}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Next Button */}
+                    <button
+                      type="button"
+                      disabled={safeDailyUpdatesPage >= totalDailyUpdatePages}
+                      onClick={() => handleDailyUpdatesPageChange(safeDailyUpdatesPage + 1)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
+                      aria-label="Next Page"
+                    >
+                      <span className="hidden sm:inline">Next</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : totalDailyUpdateRecords > 0 ? (
+                  <div className="flex items-center gap-1 sm:gap-1.5 order-1 sm:order-2 flex-wrap justify-center opacity-40">
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-400 cursor-not-allowed"
+                      aria-label="Previous Page"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      <span className="hidden sm:inline">Previous</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      className="w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm font-semibold rounded-lg bg-indigo-600 text-white shadow-xs cursor-default flex items-center justify-center"
+                    >
+                      1
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-400 cursor-not-allowed"
+                      aria-label="Next Page"
+                    >
+                      <span className="hidden sm:inline">Next</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
         )}
