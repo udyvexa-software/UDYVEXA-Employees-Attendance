@@ -174,65 +174,49 @@ export const deleteRole = async (req, res) => {
   }
 };
 
-// Get assigners for a specific user (based on their role)
+// Get assigners for a specific user (restricted to Supreme Admin for daily updates)
 export const getAssigners = async (req, res) => {
   try {
-    const requestingUserRoleName = req.admin?.role;
-
-    // 1. Always fetch Supreme Admins
-    const { data: supremeAdmins } = await supabase
+    const { data: supremeAdmins, error } = await supabase
       .from("admins")
       .select("id, name, email, role")
       .eq("role", "Supreme");
 
-    // 2. Determine if the user has a "Manager"
-    let potentialManagers = [];
+    if (error) throw error;
 
-    if (requestingUserRoleName) {
-      const { data: userRoleObj } = await supabase
-        .from("roles")
-        .select("reports_to")
-        .eq("name", requestingUserRoleName)
-        .single();
+    let targetAdmin =
+      supremeAdmins && supremeAdmins.length > 0
+        ? supremeAdmins.find(
+            (a) =>
+              a.name.toLowerCase().includes("super admin") ||
+              a.name.toLowerCase().includes("supreme")
+          ) || supremeAdmins[0]
+        : null;
 
-      if (userRoleObj && userRoleObj.reports_to) {
-        const { data: managerRole } = await supabase
-          .from("roles")
-          .select("name")
-          .eq("id", userRoleObj.reports_to)
-          .single();
-
-        if (managerRole && managerRole.name) {
-          const { data: managers } = await supabase
-            .from("admins")
-            .select("id, name, email, role")
-            .eq("role", managerRole.name);
-
-          potentialManagers = managers || [];
-        }
-      }
+    if (!targetAdmin) {
+      const { data: namedAdmin } = await supabase
+        .from("admins")
+        .select("id, name, email, role")
+        .ilike("name", "%Super Admin%")
+        .maybeSingle();
+      targetAdmin = namedAdmin;
     }
 
-    const assigners = [
-      ...(supremeAdmins || []).map((a) => ({
-        _id: a.id,
-        id: a.id,
-        name: a.name,
-        email: a.email,
-        role: "Supreme Admin",
-        type: "Supreme",
-      })),
-      ...(potentialManagers || []).map((a) => ({
-        _id: a.id,
-        id: a.id,
-        name: a.name,
-        email: a.email,
-        role: a.role,
-        type: "Manager",
-      })),
+    const defaultId = targetAdmin?.id || "9f9a6dce-b328-4197-a1d0-c4956ae11eec";
+    const defaultName = "Aspire Super Admin (Supreme)";
+
+    const formatted = [
+      {
+        _id: defaultId,
+        id: defaultId,
+        name: defaultName,
+        rawName: targetAdmin?.name || "Aspire Super Admin",
+        role: "Supreme",
+        label: defaultName,
+      },
     ];
 
-    res.json({ data: assigners });
+    res.json({ data: formatted });
   } catch (err) {
     console.error("Get assigners error:", err);
     res.status(500).json({ message: "Failed to fetch assigners" });

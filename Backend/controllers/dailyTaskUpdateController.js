@@ -1,6 +1,9 @@
 import { supabase } from "../config/supabaseClient.js";
 import { generateExcel } from "../utils/excelExportHelper.js";
 
+const DEFAULT_SUPREME_ID = "9f9a6dce-b328-4197-a1d0-c4956ae11eec";
+const DEFAULT_SUPREME_NAME = "Aspire Super Admin (Supreme)";
+
 const formatDailyUpdate = (u) => {
   if (!u) return null;
   const adminInfo = typeof u.admin === "object" ? u.admin : null;
@@ -16,7 +19,11 @@ const formatDailyUpdate = (u) => {
     }
   }
 
-  const assignedBy = details.assignedBy || u.assigned_by || u.assignedBy || "Admin";
+  let assignedBy = details.assignedBy || u.assigned_by || u.assignedBy || DEFAULT_SUPREME_NAME;
+  if (assignedBy === "Aspire Super Admin" || assignedBy === "Admin") {
+    assignedBy = DEFAULT_SUPREME_NAME;
+  }
+  const assignedById = details.assignedById || details.assigned_by_id || DEFAULT_SUPREME_ID;
   const taskDetails = details.taskDetails || u.task_details || u.taskDetails || u.summary || "";
   const comments = details.comments || u.comments || "";
 
@@ -26,6 +33,7 @@ const formatDailyUpdate = (u) => {
     adminId: adminInfo ? { _id: adminInfo.id, id: adminInfo.id, name: adminInfo.name } : { _id: u.user_id, id: u.user_id, name: "User" },
     date: u.date,
     assignedBy,
+    assignedById,
     taskDetails,
     summary: taskDetails,
     comments,
@@ -37,12 +45,34 @@ const formatDailyUpdate = (u) => {
 
 export const createDailyUpdate = async (req, res) => {
   try {
-    const { date, assignedBy, taskDetails, comments, summary } = req.body;
+    const { date, assignedBy, assignedById, taskDetails, comments, summary } = req.body;
     const adminId = req.admin?.id || req.admin?._id;
+
+    // Resolve real Supreme Admin record from Supabase
+    let supremeAdminId = assignedById;
+    try {
+      const { data: supremeData } = await supabase
+        .from("admins")
+        .select("id, name, role")
+        .eq("role", "Supreme")
+        .limit(1)
+        .maybeSingle();
+
+      if (supremeData) {
+        supremeAdminId = supremeData.id;
+      }
+    } catch (lookupErr) {
+      console.warn("Supreme Admin lookup warning:", lookupErr.message);
+    }
+
+    if (!supremeAdminId) {
+      supremeAdminId = DEFAULT_SUPREME_ID;
+    }
 
     const taskText = taskDetails || summary || "";
     const payloadSummary = JSON.stringify({
-      assignedBy: assignedBy || "Admin",
+      assignedBy: DEFAULT_SUPREME_NAME,
+      assignedById: supremeAdminId,
       taskDetails: taskText,
       comments: comments || "",
     });
@@ -157,13 +187,20 @@ export const getAllDailyUpdates = async (req, res) => {
 export const updateDailyUpdate = async (req, res) => {
   try {
     const { id } = req.params;
-    const { date, assignedBy, taskDetails, comments, summary } = req.body;
+    const { date, assignedBy, assignedById, taskDetails, comments, summary } = req.body;
     const adminId = req.admin?.id || req.admin?._id;
     const isSupreme = req.admin?.role === "Supreme";
 
+    let finalAssignedBy = assignedBy;
+    if (!finalAssignedBy || finalAssignedBy === "Aspire Super Admin" || finalAssignedBy === "Admin") {
+      finalAssignedBy = DEFAULT_SUPREME_NAME;
+    }
+    const finalAssignedById = assignedById || DEFAULT_SUPREME_ID;
+
     const taskText = taskDetails || summary || "";
     const payloadSummary = JSON.stringify({
-      assignedBy: assignedBy || "Admin",
+      assignedBy: finalAssignedBy,
+      assignedById: finalAssignedById,
       taskDetails: taskText,
       comments: comments || "",
     });

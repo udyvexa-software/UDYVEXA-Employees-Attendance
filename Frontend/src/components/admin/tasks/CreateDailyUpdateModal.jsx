@@ -4,6 +4,11 @@ import { motion } from "framer-motion";
 import { X } from "lucide-react";
 import InfoModal from "../modals/InfoModal";
 
+const DEFAULT_ASSIGNEE = {
+  name: "Aspire Super Admin (Supreme)",
+  id: "9f9a6dce-b328-4197-a1d0-c4956ae11eec",
+};
+
 const CreateDailyUpdateModal = ({
   isOpen,
   onClose,
@@ -14,7 +19,8 @@ const CreateDailyUpdateModal = ({
 }) => {
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split("T")[0],
-    assignedBy: "",
+    assignedBy: DEFAULT_ASSIGNEE.name,
+    assignedById: DEFAULT_ASSIGNEE.id,
     taskDetails: "",
     comments: "",
   });
@@ -23,28 +29,50 @@ const CreateDailyUpdateModal = ({
   const [infoModalMessage, setInfoModalMessage] = useState("");
   const [infoModalTitle, setInfoModalTitle] = useState("");
 
-  const [assigners, setAssigners] = useState([]);
+  const [assigners, setAssigners] = useState([
+    {
+      _id: DEFAULT_ASSIGNEE.id,
+      id: DEFAULT_ASSIGNEE.id,
+      name: DEFAULT_ASSIGNEE.name,
+      role: "Supreme",
+    },
+  ]);
   const [loadingAssigners, setLoadingAssigners] = useState(false);
 
   useEffect(() => {
-    // Fetch potential assigners based on hierarchy
+    // Fetch Supreme Admin assigner information
     const fetchAssigners = async () => {
       setLoadingAssigners(true);
       try {
         const res = await axios.get("/admin/assigners");
         const list = res.data?.data || res.data || [];
-        const seen = new Set();
-        const uniqueAssigners = [];
-        list.forEach((a) => {
-          const idKey = String(a._id || a.id || a.name || "").trim();
-          if (idKey && !seen.has(idKey)) {
-            seen.add(idKey);
-            uniqueAssigners.push(a);
-          }
-        });
-        setAssigners(uniqueAssigners);
+        const supreme = list.find(
+          (a) =>
+            a.role === "Supreme" ||
+            (a.name && a.name.toLowerCase().includes("super admin"))
+        );
+        const resolvedId = supreme?._id || supreme?.id || DEFAULT_ASSIGNEE.id;
+        const supremeObj = {
+          _id: resolvedId,
+          id: resolvedId,
+          name: DEFAULT_ASSIGNEE.name,
+          role: "Supreme",
+        };
+        setAssigners([supremeObj]);
+        setFormData((prev) => ({
+          ...prev,
+          assignedById: resolvedId,
+        }));
       } catch (err) {
         console.error("Failed to fetch assigners", err);
+        setAssigners([
+          {
+            _id: DEFAULT_ASSIGNEE.id,
+            id: DEFAULT_ASSIGNEE.id,
+            name: DEFAULT_ASSIGNEE.name,
+            role: "Supreme",
+          },
+        ]);
       } finally {
         setLoadingAssigners(false);
       }
@@ -58,16 +86,28 @@ const CreateDailyUpdateModal = ({
         ? new Date(existingUpdate.date).toISOString().split("T")[0]
         : new Date().toISOString().split("T")[0];
 
+      const currentAssignedBy =
+        existingUpdate.assignedBy &&
+        existingUpdate.assignedBy !== "Aspire Super Admin" &&
+        existingUpdate.assignedBy !== "Admin"
+          ? existingUpdate.assignedBy
+          : DEFAULT_ASSIGNEE.name;
+
+      const currentAssignedById =
+        existingUpdate.assignedById || DEFAULT_ASSIGNEE.id;
+
       setFormData({
         date: parsedDate,
-        assignedBy: existingUpdate.assignedBy || "",
+        assignedBy: currentAssignedBy,
+        assignedById: currentAssignedById,
         taskDetails: existingUpdate.taskDetails || existingUpdate.summary || "",
         comments: existingUpdate.comments || "",
       });
     } else {
       setFormData({
         date: new Date().toISOString().split("T")[0],
-        assignedBy: "",
+        assignedBy: DEFAULT_ASSIGNEE.name,
+        assignedById: DEFAULT_ASSIGNEE.id,
         taskDetails: "",
         comments: "",
       });
@@ -82,17 +122,23 @@ const CreateDailyUpdateModal = ({
     e.preventDefault();
     setIsSubmitting(true);
     try {
+      const payload = {
+        ...formData,
+        assignedBy: formData.assignedBy || DEFAULT_ASSIGNEE.name,
+        assignedById: formData.assignedById || DEFAULT_ASSIGNEE.id,
+      };
+
       if (existingUpdate) {
         const updateId = existingUpdate._id || existingUpdate.id;
         if (!updateId) {
           throw new Error("Missing record identifier for update");
         }
-        const res = await axios.put(`/daily-updates/${updateId}`, formData);
+        const res = await axios.put(`/daily-updates/${updateId}`, payload);
         if (onUpdateEdited) {
           onUpdateEdited(res.data);
         }
       } else {
-        const res = await axios.post("/daily-updates", formData);
+        const res = await axios.post("/daily-updates", payload);
         if (onUpdateCreated) {
           onUpdateCreated(res.data);
         }
@@ -127,11 +173,6 @@ const CreateDailyUpdateModal = ({
     existingUpdate?.name ||
     admin?.name ||
     "Staff Member";
-
-  // Ensure current assigner is included in options even if not in fetched list
-  const hasCurrentAssigner =
-    !formData.assignedBy ||
-    assigners.some((a) => a.name === formData.assignedBy);
 
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex justify-center items-center p-4 overflow-y-auto">
@@ -204,28 +245,17 @@ const CreateDailyUpdateModal = ({
             >
               Assigned By
             </label>
-            {loadingAssigners ? (
-              <div className="text-xs text-slate-400 py-2">Loading potential assigners...</div>
-            ) : (
-              <select
-                id="assignedBy"
-                name="assignedBy"
-                value={formData.assignedBy}
-                onChange={handleChange}
-                required
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-300 focus:border-indigo-500 outline-none transition bg-white"
-              >
-                <option value="">Select Assigner</option>
-                {!hasCurrentAssigner && formData.assignedBy && (
-                  <option value={formData.assignedBy}>{formData.assignedBy}</option>
-                )}
-                {assigners.map((a) => (
-                  <option key={a._id || a.id || a.name} value={a.name}>
-                    {a.name} ({a.role})
-                  </option>
-                ))}
-              </select>
-            )}
+            <select
+              id="assignedBy"
+              name="assignedBy"
+              value={formData.assignedBy || DEFAULT_ASSIGNEE.name}
+              onChange={handleChange}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-slate-50 text-slate-700 font-medium focus:ring-2 focus:ring-indigo-300 focus:border-indigo-500 outline-none transition cursor-pointer"
+            >
+              <option value={DEFAULT_ASSIGNEE.name}>
+                {DEFAULT_ASSIGNEE.name}
+              </option>
+            </select>
           </div>
 
           <div>
