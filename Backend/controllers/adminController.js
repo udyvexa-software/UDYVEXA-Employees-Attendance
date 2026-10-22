@@ -169,29 +169,47 @@ export const getSubordinates = async (req, res) => {
   }
 };
 
-// Get Assigners (Potential "Assigned By" users)
+// Get Assigners (Potential "Assigned By" users - restricted to Supreme Admin)
 export const getAssigners = async (req, res) => {
   try {
-    const { data: admins, error } = await supabase
+    const { data: supremeAdmins, error } = await supabase
       .from("admins")
-      .select("id, name, role")
-      .order("name", { ascending: true });
+      .select("id, name, email, role")
+      .eq("role", "Supreme");
 
     if (error) throw error;
 
-    const seen = new Set();
-    const formatted = [];
-    (admins || []).forEach((a) => {
-      if (a.id && !seen.has(a.id)) {
-        seen.add(a.id);
-        formatted.push({
-          _id: a.id,
-          id: a.id,
-          name: a.name,
-          role: a.role,
-        });
-      }
-    });
+    let targetAdmin =
+      supremeAdmins && supremeAdmins.length > 0
+        ? supremeAdmins.find(
+            (a) =>
+              a.name.toLowerCase().includes("super admin") ||
+              a.name.toLowerCase().includes("supreme")
+          ) || supremeAdmins[0]
+        : null;
+
+    if (!targetAdmin) {
+      const { data: namedAdmin } = await supabase
+        .from("admins")
+        .select("id, name, email, role")
+        .ilike("name", "%Super Admin%")
+        .maybeSingle();
+      targetAdmin = namedAdmin;
+    }
+
+    const defaultId = targetAdmin?.id || "9f9a6dce-b328-4197-a1d0-c4956ae11eec";
+    const defaultName = "Aspire Super Admin (Supreme)";
+
+    const formatted = [
+      {
+        _id: defaultId,
+        id: defaultId,
+        name: defaultName,
+        rawName: targetAdmin?.name || "Aspire Super Admin",
+        role: "Supreme",
+        label: defaultName,
+      },
+    ];
 
     res.json({ data: formatted });
   } catch (err) {

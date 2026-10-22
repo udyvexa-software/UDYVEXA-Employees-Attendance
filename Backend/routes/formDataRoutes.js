@@ -1,7 +1,7 @@
-// routes/formDataRoutes.js
 import express from "express";
 import {
   getFormData,
+  getFormDataCount,
   updateFormData,
   deleteFormData,
   exportFormDataToExcel,
@@ -12,6 +12,7 @@ const router = express.Router();
 
 // Allow GET form-data without strict cookie requirement to prevent "No token provided" errors
 router.get("/", getFormData);
+router.get("/count", getFormDataCount);
 router.get("/export", exportFormDataToExcel);
 router.put("/:id", verifyAuth, updateFormData);
 router.delete("/:id", verifyAuth, deleteFormData);

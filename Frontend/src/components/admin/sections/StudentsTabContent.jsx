@@ -28,6 +28,7 @@ export default function StudentsTabContent() {
   const hasCache = !!initialCache;
 
   const [students, setStudents] = useState(() => initialCache || []);
+  const [totalCount, setTotalCount] = useState(null);
   const [loading, setLoading] = useState(!hasCache);
   const [refreshing, setRefreshing] = useState(hasCache);
   const [error, setError] = useState(null);
@@ -35,7 +36,7 @@ export default function StudentsTabContent() {
 
   // Search & Filter state
   const [search, setSearch] = useState("");
-  const [filterType, setFilterType] = useState("all"); // 'all' | 'qualification' | 'year' | 'state'
+  const [filterType, setFilterType] = useState("all"); // 'all' | 'qualification' | 'year' | 'slot'
   const [filterValue, setFilterValue] = useState("All");
 
   // View & Edit Modal State
@@ -47,7 +48,7 @@ export default function StudentsTabContent() {
     email: "",
     qualification: "",
     currentYear: "",
-    state: "",
+    slot: "",
   });
   const [saving, setSaving] = useState(false);
 
@@ -86,7 +87,7 @@ export default function StudentsTabContent() {
         item.year ||
         item.academic_year ||
         "N/A",
-      state: item.state || "N/A",
+      slot: item.slot || item.demo_slot || "Not Assigned",
       submittedAt: item.submittedAt || item.created_at || new Date(),
     };
   };
@@ -112,6 +113,13 @@ export default function StudentsTabContent() {
       const dataList = raw.map((item, idx) => normalizeFormItem(item, idx));
       setCache(cacheKey, dataList);
       setStudents(dataList);
+      if (res.data?.total !== undefined) {
+        setTotalCount(res.data.total);
+      } else if (res.data?.totalCount !== undefined) {
+        setTotalCount(res.data.totalCount);
+      } else {
+        setTotalCount(dataList.length);
+      }
     } catch (err) {
       console.error("Error fetching students form data:", err);
       const errMsg =
@@ -141,8 +149,8 @@ export default function StudentsTabContent() {
     );
   }, [students]);
 
-  const states = React.useMemo(() => {
-    return Array.from(new Set(students.map((s) => s.state).filter(Boolean)));
+  const slots = React.useMemo(() => {
+    return Array.from(new Set(students.map((s) => s.slot).filter(Boolean)));
   }, [students]);
 
   // Pagination State (configurable items per page)
@@ -192,7 +200,7 @@ export default function StudentsTabContent() {
       const yearMatch = (student.currentYear || "")
         .toLowerCase()
         .includes(searchLower);
-      const stateMatch = (student.state || "")
+      const slotMatch = (student.slot || "")
         .toLowerCase()
         .includes(searchLower);
 
@@ -202,7 +210,7 @@ export default function StudentsTabContent() {
         emailMatch ||
         qualMatch ||
         yearMatch ||
-        stateMatch;
+        slotMatch;
       if (!matchesSearch) return false;
 
       if (filterValue === "All") return true;
@@ -215,8 +223,8 @@ export default function StudentsTabContent() {
       if (filterType === "year") {
         return (student.currentYear || "").toLowerCase() === filterValueLower;
       }
-      if (filterType === "state") {
-        return (student.state || "").toLowerCase() === filterValueLower;
+      if (filterType === "slot") {
+        return (student.slot || "").toLowerCase() === filterValueLower;
       }
 
       return true;
@@ -235,6 +243,16 @@ export default function StudentsTabContent() {
     startIndex + itemsPerPage
   );
 
+  const isFiltering =
+    search.trim() !== "" ||
+    (filterType !== "all" && filterValue !== "All");
+
+  const displayedStudentCount = isFiltering
+    ? filteredStudents.length
+    : totalCount !== null
+    ? totalCount
+    : students.length;
+
   // Edit Action Handlers
   const handleOpenEdit = (student) => {
     setEditingStudent(student);
@@ -244,7 +262,7 @@ export default function StudentsTabContent() {
       email: student.email || "",
       qualification: student.qualification || "",
       currentYear: student.currentYear || "",
-      state: student.state || "",
+      slot: student.slot && student.slot !== "Not Assigned" ? student.slot : "",
     });
   };
 
@@ -295,6 +313,7 @@ export default function StudentsTabContent() {
       )
     ) {
       try {
+        setTotalCount((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
         try {
           await axiosConfig.delete(`/form-data/${student._id}`);
         } catch (err1) {
@@ -325,7 +344,7 @@ export default function StudentsTabContent() {
         "Email": s.email || "N/A",
         "Qualification": s.qualification || "N/A",
         "Current Year": s.currentYear || "N/A",
-        "State": s.state || "N/A",
+        "Slot": s.slot || "Not Assigned",
         "Submitted Date": s.submittedAt
           ? new Date(s.submittedAt).toLocaleDateString()
           : "N/A",
@@ -354,7 +373,7 @@ export default function StudentsTabContent() {
   const getFilterOptions = () => {
     if (filterType === "qualification") return qualifications;
     if (filterType === "year") return years;
-    if (filterType === "state") return states;
+    if (filterType === "slot") return slots;
     return [];
   };
 
@@ -406,7 +425,7 @@ export default function StudentsTabContent() {
                 <option value="all">All Fields</option>
                 <option value="qualification">By Qualification</option>
                 <option value="year">By Current Year</option>
-                <option value="state">By State</option>
+                <option value="slot">By Slot</option>
               </select>
             </div>
 
@@ -422,7 +441,7 @@ export default function StudentsTabContent() {
                     ? "Qualifications"
                     : filterType === "year"
                     ? "Years"
-                    : "States"}
+                    : "Slots"}
                 </option>
                 {getFilterOptions().map((val) => (
                   <option key={val} value={val}>
@@ -444,14 +463,22 @@ export default function StudentsTabContent() {
             </div>
           </div>
 
-          {/* Export Excel Button & Items Per Page */}
-          <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end">
+          {/* Right Toolbar: Count Note, Show Items Per Page, & Export Excel */}
+          <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-end flex-wrap sm:flex-nowrap">
+            <span className="text-xs sm:text-sm text-slate-500 font-medium whitespace-nowrap">
+              Showing{" "}
+              <span className="font-semibold text-slate-700">
+                {displayedStudentCount}
+              </span>{" "}
+              students
+            </span>
+            <span className="hidden sm:inline text-slate-300">|</span>
             <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
               <span>Show:</span>
               <select
                 value={itemsPerPage}
                 onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                className="border rounded-lg px-2 py-1 bg-white text-xs text-slate-700 font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                className="border rounded-lg px-2 py-1 bg-white text-xs text-slate-700 font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
               >
                 <option value={5}>5</option>
                 <option value={10}>10</option>
@@ -461,7 +488,7 @@ export default function StudentsTabContent() {
             </div>
             <button
               onClick={exportExcel}
-              className="px-4 py-2 bg-indigo-600 text-white rounded-xl flex items-center justify-center gap-2 hover:bg-indigo-700 text-sm font-medium transition shadow-xs"
+              className="px-4 py-2 bg-indigo-600 text-white rounded-xl flex items-center justify-center gap-2 hover:bg-indigo-700 text-sm font-medium transition shadow-xs cursor-pointer shrink-0"
             >
               <FileDown className="w-4 h-4" /> Export Excel
             </button>
@@ -493,7 +520,7 @@ export default function StudentsTabContent() {
                     <th className="py-3.5 px-4 border-b">CONTACT INFO</th>
                     <th className="py-3.5 px-4 border-b">QUALIFICATION</th>
                     <th className="py-3.5 px-4 border-b">CURRENT YEAR</th>
-                    <th className="py-3.5 px-4 border-b">LOCATION / STATE</th>
+                    <th className="py-3.5 px-4 border-b">SLOT</th>
                     <th className="py-3.5 px-4 border-b">SUBMISSION DATE</th>
                     <th className="py-3.5 px-4 border-b text-center">ACTIONS</th>
                   </tr>
@@ -562,12 +589,18 @@ export default function StudentsTabContent() {
                         </span>
                       </td>
 
-                      {/* LOCATION / STATE */}
+                      {/* SLOT */}
                       <td className="py-3.5 px-4">
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-full text-xs font-medium">
-                          <MapPin className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          {s.state}
-                        </span>
+                        {s.slot && s.slot !== "Not Assigned" && s.slot !== "—" ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-full text-xs font-medium whitespace-nowrap">
+                            <Clock className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                            {s.slot}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 text-xs italic">
+                            Not Assigned
+                          </span>
+                        )}
                       </td>
 
                       {/* SUBMISSION DATE */}
@@ -688,9 +721,9 @@ export default function StudentsTabContent() {
                         <Clock className="w-3 h-3 text-purple-500 shrink-0" />
                         {s.currentYear}
                       </span>
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-100 rounded-full font-medium text-[11px]">
-                        <MapPin className="w-3 h-3 text-emerald-500 shrink-0" />
-                        {s.state}
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-indigo-50 text-indigo-700 border border-indigo-100 rounded-full font-medium text-[11px]">
+                        <Clock className="w-3 h-3 text-indigo-500 shrink-0" />
+                        {s.slot || "Not Assigned"}
                       </span>
                     </div>
                   </div>
@@ -856,12 +889,13 @@ export default function StudentsTabContent() {
                     </p>
                   </div>
 
-                  <div className="p-3 bg-slate-50 rounded-xl">
-                    <p className="text-xs font-semibold text-slate-400 uppercase">
-                      State / Location
+                  <div className="p-3 bg-indigo-50/60 rounded-xl border border-indigo-100">
+                    <p className="text-xs font-semibold text-indigo-600 uppercase">
+                      Slot
                     </p>
-                    <p className="font-medium text-slate-800 mt-0.5">
-                      {viewingStudent.state}
+                    <p className="font-bold text-indigo-900 mt-0.5 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-indigo-500 shrink-0" />
+                      {viewingStudent.slot || "Not Assigned"}
                     </p>
                   </div>
 
@@ -1013,18 +1047,18 @@ export default function StudentsTabContent() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
-                    State
+                    Slot
                   </label>
                   <input
                     type="text"
-                    required
-                    value={editFormData.state}
+                    value={editFormData.slot}
                     onChange={(e) =>
                       setEditFormData({
                         ...editFormData,
-                        state: e.target.value,
+                        slot: e.target.value,
                       })
                     }
+                    placeholder="e.g. Sunday, 20 Sep 2026 — 6:00 PM"
                     className="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-500 outline-none"
                   />
                 </div>
