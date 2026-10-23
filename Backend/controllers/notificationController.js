@@ -1,5 +1,6 @@
 // controllers/notificationController.js
 import { supabase } from "../config/supabaseClient.js";
+import { sendRealtimeUserEvent } from "../services/realtimeService.js";
 
 const formatNotification = (n) => {
   if (!n) return null;
@@ -80,8 +81,21 @@ export const createNotificationHelper = async ({
     return null;
   }
 
-  console.log("Notification Created:", notification.id);
-  return formatNotification(notification);
+  const formatted = formatNotification(notification);
+  try {
+    await sendRealtimeUserEvent(receiverId, "NOTIFICATION_EVENT", {
+      notification: formatted,
+    });
+    await sendRealtimeUserEvent(receiverId, "TASK_EVENT", {
+      type: "NOTIFICATION_CREATED",
+      notification: formatted,
+    });
+  } catch (rtErr) {
+    console.error("[NOTIFICATION] Realtime broadcast failed:", rtErr);
+  }
+
+  console.log("Notification Created & Broadcasted:", notification.id, "to", receiverId);
+  return formatted;
 };
 
 export const getNotifications = async (req, res) => {
