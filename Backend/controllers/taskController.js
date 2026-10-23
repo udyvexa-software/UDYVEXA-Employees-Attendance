@@ -224,6 +224,8 @@ export const updateTaskStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const currentUserName = req.admin?.name || "Admin";
 
     const { data: updated, error } = await supabase
       .from("tasks")
@@ -234,6 +236,26 @@ export const updateTaskStatus = async (req, res) => {
 
     if (error || !updated) {
       return res.status(404).json({ message: "Task not found" });
+    }
+
+    // Notify the counterpart of the status update
+    const isAssignee = String(currentUserId) === String(updated.assigned_to);
+    const targetRecipient = isAssignee ? updated.assigned_by : updated.assigned_to;
+
+    if (targetRecipient && String(targetRecipient) !== String(currentUserId)) {
+      try {
+        await createNotificationHelper({
+          title: `Task Status Updated: ${updated.title}`,
+          message: `Task "${updated.title}" status changed to "${status}" by ${currentUserName}.`,
+          type: "task_status_changed",
+          sender: currentUserId,
+          recipient: targetRecipient,
+          targetTab: "tasks",
+          targetId: updated.id,
+        });
+      } catch (notifErr) {
+        console.error("Task status update notification error:", notifErr);
+      }
     }
 
     const [populated] = await formatTaskRecord([updated]);

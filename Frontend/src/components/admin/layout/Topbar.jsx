@@ -67,19 +67,52 @@ export default function Topbar({
 
     userChannel
       .on("broadcast", { event: "TASK_EVENT" }, () => {
-        console.log("[TOPBAR REALTIME] Received task notification event, refreshing unread count...");
+        console.log("[TOPBAR REALTIME] Received TASK_EVENT, refreshing notifications...");
         fetchAllNotifications();
       })
+      .on("broadcast", { event: "NOTIFICATION_EVENT" }, () => {
+        console.log("[TOPBAR REALTIME] Received NOTIFICATION_EVENT, refreshing notifications...");
+        fetchAllNotifications();
+      })
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "notifications",
+          filter: `recipient_id=eq.${String(userId).trim()}`,
+        },
+        () => {
+          console.log("[TOPBAR REALTIME] Received postgres_changes on notifications, refreshing...");
+          fetchAllNotifications();
+        }
+      )
       .subscribe();
+
+    let supremeChannel = null;
+    if (role === "Supreme") {
+      supremeChannel = supabase.channel("topbar-tasks-section-supreme", {
+        config: { broadcast: { self: true } },
+      });
+      supremeChannel
+        .on("broadcast", { event: "TASK_EVENT" }, () => {
+          console.log("[TOPBAR REALTIME] Received Supreme TASK_EVENT, refreshing notifications...");
+          fetchAllNotifications();
+        })
+        .subscribe();
+    }
 
     return () => {
       supabase.removeChannel(userChannel);
+      if (supremeChannel) {
+        supabase.removeChannel(supremeChannel);
+      }
     };
-  }, [admin]);
+  }, [admin, role]);
 
   const fetchAllNotifications = async () => {
     try {
-      const promises = [axiosConfig.get("/notifications")];
+      const promises = [axiosConfig.get("/notifications?all=true")];
 
       if (role === "Supreme") {
         promises.push(axiosConfig.get("/tasks/supreme-notifications"));
@@ -297,7 +330,7 @@ export default function Topbar({
     const taskObj = notification.task || (taskId ? { _id: taskId } : null);
 
     // 1. Immediately trigger navigation and select task so chat modal opens INSTANTLY
-    if (taskObj && setSelectedTask) {
+    if (taskObj && target === "tasks" && setSelectedTask) {
       setSelectedTask({ ...taskObj });
     }
     onChangeTab(target);

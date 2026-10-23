@@ -11,34 +11,67 @@ const userChannels = new Map();
 export const sendRealtimeUserEvent = async (userId, eventName, payload) => {
   if (!userId) return;
 
-  const channelName = `user-realtime:${String(userId).trim()}`;
+  const idStr = String(userId).trim();
+  const channelNames = [
+    `user-realtime:${idStr}`,
+    `topbar-user-realtime:${idStr}`,
+    `tasks-section-user-realtime:${idStr}`,
+  ];
 
-  try {
-    let channel = userChannels.get(channelName);
+  if (idStr === "supreme_admins") {
+    channelNames.push("tasks-section-supreme");
+    channelNames.push("topbar-tasks-section-supreme");
+  }
 
-    if (!channel) {
-      channel = supabase.channel(channelName, {
-        config: { broadcast: { self: true } },
-      });
-      userChannels.set(channelName, channel);
-      channel.subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          channel.send({
-            type: "broadcast",
-            event: eventName,
-            payload,
+  for (const channelName of channelNames) {
+    try {
+      let channel = userChannels.get(channelName);
+
+      if (!channel) {
+        channel = supabase.channel(channelName, {
+          config: { broadcast: { self: true } },
+        });
+        userChannels.set(channelName, channel);
+        
+        await new Promise((resolve) => {
+          let finished = false;
+          channel.subscribe(async (status) => {
+            if (status === "SUBSCRIBED" && !finished) {
+              finished = true;
+              try {
+                await channel.send({
+                  type: "broadcast",
+                  event: eventName,
+                  payload,
+                });
+              } catch (e) {
+                console.error(`[REALTIME] Send error on ${channelName}:`, e);
+              }
+              resolve();
+            } else if ((status === "CHANNEL_ERROR" || status === "TIMED_OUT") && !finished) {
+              finished = true;
+              resolve();
+            }
           });
-        }
-      });
-    } else {
-      channel.send({
-        type: "broadcast",
-        event: eventName,
-        payload,
-      });
+
+          // Guard against indefinite hang if subscription is slow
+          setTimeout(() => {
+            if (!finished) {
+              finished = true;
+              resolve();
+            }
+          }, 1500);
+        });
+      } else {
+        await channel.send({
+          type: "broadcast",
+          event: eventName,
+          payload,
+        });
+      }
+    } catch (err) {
+      console.error(`[REALTIME] Failed to send realtime event to channel ${channelName}:`, err);
     }
-  } catch (err) {
-    console.error(`[REALTIME] Failed to send realtime event to user ${userId}:`, err);
   }
 };
 
