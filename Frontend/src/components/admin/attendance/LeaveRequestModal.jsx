@@ -29,6 +29,23 @@ const LeaveRequestModal = ({ isOpen, onClose, onLeaveApplied }) => {
   const [loading, setLoading] = useState(false);
   const [endDate, setEndDate] = useState(null);
   const [selectedDoc, setSelectedDoc] = useState(null);
+  const [existingLeaves, setExistingLeaves] = useState([]);
+
+  // Fetch current user's leaves to validate against duplicate or overlapping requests
+  useEffect(() => {
+    if (isOpen) {
+      axios
+        .get("/leaves")
+        .then((res) => {
+          if (Array.isArray(res.data)) {
+            setExistingLeaves(res.data);
+          }
+        })
+        .catch((err) => {
+          console.error("Error fetching existing leaves in modal:", err);
+        });
+    }
+  }, [isOpen]);
 
   // Dynamic Emergency Leave date bounds (Today, Tomorrow, Day after tomorrow)
   const todayLocal = getLocalDateOnly();
@@ -95,6 +112,34 @@ const LeaveRequestModal = ({ isOpen, onClose, onLeaveApplied }) => {
     const formattedStartDate = `${startDate.getFullYear()}-${pad(startDate.getMonth() + 1)}-${pad(startDate.getDate())}`;
     const targetEnd = endDate || startDate;
     const formattedEndDate = `${targetEnd.getFullYear()}-${pad(targetEnd.getMonth() + 1)}-${pad(targetEnd.getDate())}`;
+
+    // Frontend validation: Check for duplicate or overlapping pending/approved leaves
+    const activeLeaves = existingLeaves.filter(
+      (l) => l.status === "pending" || l.status === "approved"
+    );
+    const conflictingLeave = activeLeaves.find((l) => {
+      const lStart = String(l.startDate || "").slice(0, 10);
+      const lEnd = String(l.endDate || l.startDate || "").slice(0, 10);
+      if (!lStart) return false;
+      return formattedStartDate <= lEnd && formattedEndDate >= lStart;
+    });
+
+    if (conflictingLeave) {
+      const cStart = String(conflictingLeave.startDate || "").slice(0, 10);
+      const cEnd = String(conflictingLeave.endDate || conflictingLeave.startDate || "").slice(0, 10);
+      const isIdentical = formattedStartDate === cStart && formattedEndDate === cEnd;
+      const conflictRange = cStart === cEnd ? cStart : `${cStart} to ${cEnd}`;
+      const selectedRange = formattedStartDate === formattedEndDate ? formattedStartDate : `${formattedStartDate} to ${formattedEndDate}`;
+
+      pushToast({
+        title: isIdentical ? "Duplicate Leave Request" : "Overlapping Leave Request",
+        message: isIdentical
+          ? `You already have an active (${conflictingLeave.status}) leave request for ${conflictRange}. Duplicate leave requests are not permitted.`
+          : `You already have an active (${conflictingLeave.status}) leave request for ${conflictRange}, which overlaps with your selected dates (${selectedRange}).`,
+        intent: "error",
+      });
+      return;
+    }
 
     // Emergency Leave specific duration & date validations
     if (leaveType === "emergency") {
