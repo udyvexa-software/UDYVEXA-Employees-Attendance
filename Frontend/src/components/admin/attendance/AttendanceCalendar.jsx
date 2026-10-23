@@ -49,19 +49,21 @@ export default function AttendanceCalendar({
     const map = {};
     for (const leave of userLeaves) {
       if (leave.status === "rejected") continue;
-      const start = new Date(leave.startDate);
-      const end = new Date(leave.endDate || leave.startDate);
-      if (isNaN(start.getTime())) continue;
+      const startStr = String(leave.startDate || "").slice(0, 10);
+      const endStr = String(leave.endDate || leave.startDate || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr)) continue;
 
-      const curr = new Date(start);
-      // Safety iteration cap to 31 days
+      const [sy, sm, sd] = startStr.split("-").map(Number);
+      const [ey, em, ed] = (endStr && /^\d{4}-\d{2}-\d{2}$/.test(endStr) ? endStr : startStr).split("-").map(Number);
+      const curr = new Date(Date.UTC(sy, sm - 1, sd));
+      const end = new Date(Date.UTC(ey, em - 1, ed));
+
       let count = 0;
-      while (curr <= end && count < 31) {
-        const key = toDateKeyIST(curr.toISOString());
-        if (key) {
-          map[key] = leave;
-        }
-        curr.setDate(curr.getDate() + 1);
+      while (curr <= end && count < 60) {
+        const pad = (n) => String(n).padStart(2, "0");
+        const key = `${curr.getUTCFullYear()}-${pad(curr.getUTCMonth() + 1)}-${pad(curr.getUTCDate())}`;
+        map[key] = leave;
+        curr.setUTCDate(curr.getUTCDate() + 1);
         count++;
       }
     }

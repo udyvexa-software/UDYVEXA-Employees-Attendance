@@ -14,6 +14,18 @@ import LeaveRequestModal from "./LeaveRequestModal";
 import UploadDocumentModal from "./UploadDocumentModal";
 import { format } from "date-fns";
 
+const formatCalendarDate = (dateString) => {
+  if (!dateString) return "—";
+  if (typeof dateString === "string") {
+    const match = dateString.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1];
+  }
+  const date = new Date(dateString);
+  if (isNaN(date.getTime())) return "—";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+};
+
 export default function LeavesReportSection({ setShowLeavesReport, admin }) {
   const [isLeaveRequestModalOpen, setIsLeaveRequestModalOpen] = useState(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
@@ -240,14 +252,10 @@ export default function LeavesReportSection({ setShowLeavesReport, admin }) {
                         {leave.leaveType}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {leave.startDate
-                          ? format(new Date(leave.startDate), "yyyy-MM-dd")
-                          : "—"}
+                        {formatCalendarDate(leave.startDate)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {leave.endDate
-                          ? format(new Date(leave.endDate), "yyyy-MM-dd")
-                          : "—"}
+                        {formatCalendarDate(leave.endDate)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
                         <span

@@ -18,12 +18,17 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
   const [loadingDoc, setLoadingDoc] = useState(false);
   const { pushToast } = useToast();
 
-  // Helper function to add one day and format as YYYY-MM-DD
-  const formatDateAddDay = (dateString) => {
+  // Calendar date helper ensuring exact YYYY-MM-DD display without timezone shift
+  const formatCalendarDate = (dateString) => {
     if (!dateString) return "—";
+    if (typeof dateString === "string") {
+      const match = dateString.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+      if (match) return match[1];
+    }
     const date = new Date(dateString);
-    date.setDate(date.getDate() + 1); // Add one day
-    return date.toISOString().split("T")[0]; // Format as YYYY-MM-DD
+    if (isNaN(date.getTime())) return "—";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
   };
 
   const DetailCard = ({ icon: Icon, label, value }) => (
@@ -95,8 +100,8 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
       >
         <td className="p-3 font-medium text-slate-800">{leave.user?.name || "N/A"}</td>
         <td className="p-3 capitalize">{leave.leaveType}</td>
-        <td className="p-3">{formatDateAddDay(leave.startDate)}</td>
-        <td className="p-3">{formatDateAddDay(leave.endDate)}</td>
+        <td className="p-3">{formatCalendarDate(leave.startDate)}</td>
+        <td className="p-3">{formatCalendarDate(leave.endDate)}</td>
         <td className="p-3">
           <span
             className={`px-2.5 py-1 text-xs font-semibold rounded-full capitalize ${

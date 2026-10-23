@@ -10,11 +10,26 @@ import {
   deleteCloudinaryDocument,
 } from "../services/cloudinaryService.js";
 
+export const toCalendarDateString = (dateVal) => {
+  if (!dateVal) return "";
+  if (typeof dateVal === "string") {
+    const match = dateVal.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1];
+  }
+  const d = new Date(dateVal);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+};
+
 const formatLeaveRecord = (leave) => {
   if (!leave) return null;
   const rawDoc = leave.document_url || leave.documentUrl || "";
   const isPlaceholder = isPlaceholderUrl(rawDoc);
   const isCloudinary = isCloudinaryReference(rawDoc);
+
+  const cleanStartDate = toCalendarDateString(leave.start_date || leave.startDate);
+  const cleanEndDate = toCalendarDateString(leave.end_date || leave.endDate) || cleanStartDate;
 
   return {
     _id: leave.id,
@@ -31,8 +46,8 @@ const formatLeaveRecord = (leave) => {
       : leave.user_id,
     userId: leave.user_id,
     leaveType: leave.leave_type || leave.leaveType,
-    startDate: leave.start_date || leave.startDate,
-    endDate: leave.end_date || leave.endDate,
+    startDate: cleanStartDate,
+    endDate: cleanEndDate,
     reason: leave.reason,
     comment: leave.comment || "",
     status: leave.status,
@@ -65,14 +80,36 @@ export const applyForLeave = async (req, res) => {
       });
     }
 
+    // Treat dates as pure calendar dates (YYYY-MM-DD)
+    const cleanStartDate = toCalendarDateString(startDate);
+    if (!cleanStartDate) {
+      return res.status(400).json({ message: "Invalid start date format. Expected YYYY-MM-DD." });
+    }
+
+    let cleanEndDate = endDate ? toCalendarDateString(endDate) : "";
+    if (!cleanEndDate) {
+      const days = Number(numberOfDays) || 1;
+      const [sy, sm, sd] = cleanStartDate.split("-").map(Number);
+      const d = new Date(Date.UTC(sy, sm - 1, sd));
+      if (days > 1) {
+        d.setUTCDate(d.getUTCDate() + (days - 1));
+      }
+      cleanEndDate = toCalendarDateString(d);
+    }
+
+    if (cleanEndDate < cleanStartDate) {
+      return res.status(400).json({
+        message: "Leave End Date cannot be earlier than Start Date.",
+      });
+    }
+
     // Emergency Leave validation: 1 or 2 days duration only, within today or next 2 days
     if (String(leaveType).toLowerCase() === "emergency") {
-      const startParts = String(startDate).split("T")[0].split("-").map(Number);
-      const targetEndStr = endDate || startDate;
-      const endParts = String(targetEndStr).split("T")[0].split("-").map(Number);
+      const [startYear, startMonth, startDay] = cleanStartDate.split("-").map(Number);
+      const [endYear, endMonth, endDay] = cleanEndDate.split("-").map(Number);
 
-      const startUtc = Date.UTC(startParts[0], startParts[1] - 1, startParts[2]);
-      const endUtc = Date.UTC(endParts[0], endParts[1] - 1, endParts[2]);
+      const startUtc = Date.UTC(startYear, startMonth - 1, startDay);
+      const endUtc = Date.UTC(endYear, endMonth - 1, endDay);
 
       if (endUtc < startUtc) {
         return res.status(400).json({
@@ -91,7 +128,7 @@ export const applyForLeave = async (req, res) => {
       const now = new Date();
       const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
       const maxAllowedUtc = todayUtc + 2 * 24 * 60 * 60 * 1000;
-      const minAllowedUtc = todayUtc - 14 * 60 * 60 * 1000; // timezone cushion for western clients
+      const minAllowedUtc = todayUtc - 14 * 60 * 60 * 1000; // timezone cushion
 
       if (startUtc < minAllowedUtc || startUtc > maxAllowedUtc) {
         return res.status(400).json({
@@ -106,24 +143,46 @@ export const applyForLeave = async (req, res) => {
       }
     }
 
-    let correctedStartDate = new Date(startDate);
-    if (isNaN(correctedStartDate.getTime())) {
-      correctedStartDate = new Date();
+    // Duplicate & Overlap Check: prevent duplicate or overlapping pending/approved leave requests
+    const { data: existingActiveLeaves, error: checkErr } = await supabase
+      .from("leaves")
+      .select("id, leave_type, start_date, end_date, status")
+      .eq("user_id", userId)
+      .in("status", ["pending", "approved"]);
+
+    if (checkErr) {
+      console.error("Error checking existing active leaves:", checkErr);
+      return res.status(500).json({ message: "Failed to validate existing leave requests." });
     }
 
-    let finalEndDate;
-    if (endDate) {
-      finalEndDate = new Date(endDate);
-    } else {
-      finalEndDate = new Date(correctedStartDate);
-      const days = Number(numberOfDays) || 1;
-      if (days > 1) {
-        finalEndDate.setUTCDate(finalEndDate.getUTCDate() + (days - 1));
+    if (Array.isArray(existingActiveLeaves)) {
+      for (const existing of existingActiveLeaves) {
+        const existStart = toCalendarDateString(existing.start_date);
+        const existEnd = toCalendarDateString(existing.end_date) || existStart;
+
+        // Check if date ranges overlap: cleanStartDate <= existEnd && cleanEndDate >= existStart
+        if (cleanStartDate <= existEnd && cleanEndDate >= existStart) {
+          const isIdentical = cleanStartDate === existStart && cleanEndDate === existEnd;
+          const statusLabel = existing.status || "active";
+          const conflictRange = existStart === existEnd ? existStart : `${existStart} to ${existEnd}`;
+          const selectedRange = cleanStartDate === cleanEndDate ? cleanStartDate : `${cleanStartDate} to ${cleanEndDate}`;
+
+          const message = isIdentical
+            ? `You already have an active (${statusLabel}) leave request for ${conflictRange}. Duplicate leave requests are not permitted.`
+            : `You already have an active (${statusLabel}) leave request for ${conflictRange}, which overlaps with your selected date range (${selectedRange}).`;
+
+          return res.status(409).json({
+            message,
+            conflict: {
+              id: existing.id,
+              status: existing.status,
+              leaveType: existing.leave_type,
+              startDate: existStart,
+              endDate: existEnd,
+            },
+          });
+        }
       }
-    }
-
-    if (isNaN(finalEndDate.getTime())) {
-      finalEndDate = new Date(correctedStartDate);
     }
 
     let documentUrl = "";
@@ -152,8 +211,8 @@ export const applyForLeave = async (req, res) => {
         {
           user_id: userId,
           leave_type: String(leaveType),
-          start_date: correctedStartDate.toISOString(),
-          end_date: finalEndDate.toISOString(),
+          start_date: cleanStartDate,
+          end_date: cleanEndDate,
           reason: String(reason),
           comment: comment ? String(comment) : "",
           status: "pending",
@@ -177,8 +236,8 @@ export const applyForLeave = async (req, res) => {
     try {
       const applicantName = req.admin?.name || "An employee";
       const leaveTypeName = leaveType || "Leave";
-      const startStr = correctedStartDate.toISOString().split("T")[0];
-      const endStr = finalEndDate.toISOString().split("T")[0];
+      const startStr = cleanStartDate;
+      const endStr = cleanEndDate;
 
       // Notify Supreme Admins and HR / Management approvers
       const { data: approvers } = await supabase
