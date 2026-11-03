@@ -19,6 +19,7 @@ import academicPartnersRoutes from "./academicPartnersRoutes.js";
 import frpRoutes from "./frpRoutes.js";
 
 import formDataRoutes from "./formDataRoutes.js";
+import studentOnboardingRoutes from "./studentOnboardingRoutes.js";
 
 const router = express.Router();
 
@@ -27,6 +28,7 @@ router.use("/attendance", attendanceRoutes);
 router.use("/internal", internalCronRoutes);
 router.use("/forms", formsRoutes);
 router.use("/form-data", formDataRoutes);
+router.use("/student-onboarding", studentOnboardingRoutes);
 router.use("/scholarships", scholarshipsRoutes);
 router.use("/tasks", taskRoutes);
 router.use("/daily-updates", dailyTaskUpdateRoutes);

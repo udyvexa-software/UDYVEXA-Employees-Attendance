@@ -18,6 +18,7 @@ const EditProfileSection = lazy(() => import("./sections/EditProfileSection"));
 const TasksSection = lazy(() => import("./sections/TasksSection"));
 const AcademicPartnersSection = lazy(() => import("./sections/AcademicPartnersSection"));
 const PayrollSection = lazy(() => import("./sections/PayrollSection"));
+const StudentOnboardingSection = lazy(() => import("./sections/StudentOnboardingSection"));
 
 const sections = {
   attendance: AttendanceSection,
@@ -26,6 +27,7 @@ const sections = {
   frp: FRPSection,
   payroll: PayrollSection,
   "academic-partners": AcademicPartnersSection,
+  "student-onboarding": StudentOnboardingSection,
   studentLeads: FormsSection,
   scholarships: ScholarshipsSection,
   collaborations: CollaborationsSection,

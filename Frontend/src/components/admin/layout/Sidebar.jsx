@@ -14,6 +14,7 @@ import {
   Library,
   FileJson,
   CreditCard,
+  UserPlus,
   X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -26,6 +27,7 @@ export const navItems = [
   { id: "frp", label: "FRP", icon: FileJson },
   { id: "payroll", label: "Payroll", icon: CreditCard },
   { id: "academic-partners", label: "Academic Partners", icon: Library },
+  { id: "student-onboarding", label: "Student Onboarding", icon: UserPlus },
   { id: "studentLeads", label: "Student Leads", icon: FileText },
   { id: "scholarships", label: "Scholarships", icon: GraduationCap },
   { id: "collaborations", label: "Collaborations", icon: Users },
@@ -59,7 +61,10 @@ export default function Sidebar({
   const visibleItems =
     role === "Supreme"
       ? navItems
-      : navItems.filter((item) => safePermissions[item.id] === true);
+      : navItems.filter((item) => {
+        if (item.id === "student-onboarding") return safePermissions[item.id] !== false;
+        return safePermissions[item.id] === true;
+      });
 
   return (
     <>
