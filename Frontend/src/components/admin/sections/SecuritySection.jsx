@@ -36,6 +36,7 @@ const permissionKeys = [
   "academic-partners",
   "frp",
   "payroll",
+  "student-onboarding",
 ];
 
 const SecuritySection = ({ role, token }) => {

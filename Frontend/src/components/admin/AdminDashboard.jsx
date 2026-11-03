@@ -40,7 +40,7 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
       const isAllowed =
         requestedTab &&
         (requestedTab === "edit-profile" ||
-          (admin.permissions?.[requestedTab] === true &&
+          ((admin.permissions?.[requestedTab] === true || (requestedTab === "student-onboarding" && admin.permissions?.[requestedTab] !== false)) &&
             navItems.some((i) => i.id === requestedTab)));
       activeTab = isAllowed ? requestedTab : firstAllowedItem?.id || "no-access";
     }
