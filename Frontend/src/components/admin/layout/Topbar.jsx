@@ -8,7 +8,7 @@ import {
   Bell,
   CheckCheck,
 } from "lucide-react";
-import Logo from "../../../assets/AspireLogo.webp";
+import Logo from "../../../assets/udyvexa-logo.png";
 import axiosConfig from "../../../axiosConfig";
 import { supabase } from "../../../supabaseClient";
 
@@ -403,7 +403,7 @@ export default function Topbar({
 
         {/* Mobile logo & Title */}
         <div className="md:hidden flex items-center gap-2 min-w-0">
-          <img src={Logo} className="w-7 h-7 object-contain shrink-0" alt="AspireNext Logo" />
+          <img src={Logo} className="w-7 h-7 object-contain shrink-0" alt="UDYVEXA Logo" />
           <h1 className="text-sm font-bold text-slate-800 truncate">{capitalizeFirstLetter(activeTab)}</h1>
         </div>
       </div>
@@ -541,7 +541,7 @@ export default function Topbar({
               />
             </div>
             <div className="hidden md:flex flex-col items-start">
-              <span className="text-sm font-semibold text-slate-700 max-w-[110px] truncate">
+              <span className="text-sm font-semibold text-slate-700 max-w-[130px] truncate" title={adminName}>
                 {adminName}
               </span>
               <span className="text-xs text-slate-500">{role}</span>

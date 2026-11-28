@@ -2,7 +2,7 @@ import { supabase } from "../config/supabaseClient.js";
 import { generateExcel } from "../utils/excelExportHelper.js";
 
 const DEFAULT_SUPREME_ID = "9f9a6dce-b328-4197-a1d0-c4956ae11eec";
-const DEFAULT_SUPREME_NAME = "Aspire Super Admin (Supreme)";
+const DEFAULT_SUPREME_NAME = "UDYVEXA Super Admin (Supreme)";
 
 const formatDailyUpdate = (u) => {
   if (!u) return null;
@@ -20,7 +20,7 @@ const formatDailyUpdate = (u) => {
   }
 
   let assignedBy = details.assignedBy || u.assigned_by || u.assignedBy || DEFAULT_SUPREME_NAME;
-  if (assignedBy === "Aspire Super Admin" || assignedBy === "Admin") {
+  if (assignedBy === "UDYVEXA Super Admin" || assignedBy === "Aspire Super Admin" || assignedBy === "Admin") {
     assignedBy = DEFAULT_SUPREME_NAME;
   }
   const assignedById = details.assignedById || details.assigned_by_id || DEFAULT_SUPREME_ID;
@@ -192,7 +192,7 @@ export const updateDailyUpdate = async (req, res) => {
     const isSupreme = req.admin?.role === "Supreme";
 
     let finalAssignedBy = assignedBy;
-    if (!finalAssignedBy || finalAssignedBy === "Aspire Super Admin" || finalAssignedBy === "Admin") {
+    if (!finalAssignedBy || finalAssignedBy === "UDYVEXA Super Admin" || finalAssignedBy === "Aspire Super Admin" || finalAssignedBy === "Admin") {
       finalAssignedBy = DEFAULT_SUPREME_NAME;
     }
     const finalAssignedById = assignedById || DEFAULT_SUPREME_ID;

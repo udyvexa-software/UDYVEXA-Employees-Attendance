@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import InfoModal from "../modals/InfoModal";
 
 const DEFAULT_ASSIGNEE = {
-  name: "Aspire Super Admin (Supreme)",
+  name: "UDYVEXA Super Admin (Supreme)",
   id: "9f9a6dce-b328-4197-a1d0-c4956ae11eec",
 };
 
@@ -88,6 +88,7 @@ const CreateDailyUpdateModal = ({
 
       const currentAssignedBy =
         existingUpdate.assignedBy &&
+        existingUpdate.assignedBy !== "UDYVEXA Super Admin" &&
         existingUpdate.assignedBy !== "Aspire Super Admin" &&
         existingUpdate.assignedBy !== "Admin"
           ? existingUpdate.assignedBy

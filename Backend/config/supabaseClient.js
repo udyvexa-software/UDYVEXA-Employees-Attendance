@@ -7,7 +7,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, "../.env") });
 dotenv.config(); // fallback to current working directory .env
 
-const supabaseUrl = process.env.SUPABASE_URL || "https://lctrzzgzxmxixrejtgvr.supabase.co";
+const supabaseUrl = process.env.SUPABASE_URL || "https://mvcclxslqbmpvyninpeb.supabase.co";
 const supabaseKey =
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_ANON_KEY ||

@@ -40,7 +40,7 @@ const WelcomePopup = ({ show, onClose, role, adminName }) => {
               Welcome {adminName || (role === "supreme" ? "Supreme Admin" : "Admin")} 🎉
             </h2>
             <p className="text-slate-600 mb-6">
-              You have successfully logged in to AspireNext Admin Portal.
+              You have successfully logged in to UDYVEXA Admin Portal.
             </p>
             <button
               onClick={onClose}

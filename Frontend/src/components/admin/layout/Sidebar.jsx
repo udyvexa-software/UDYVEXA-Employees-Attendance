@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import Logo from "../../../assets/AspireLogo.webp";
+import Logo from "../../../assets/udyvexa-logo.png";
 
 export const navItems = [
   { id: "attendance", label: "Attendance", icon: Clock },
@@ -94,18 +94,18 @@ export default function Sidebar({
             <div className="w-10 h-10 flex items-center justify-center shrink-0">
               <img
                 src={Logo}
-                className="w-10 h-10 bg-white rounded-3xl p-1"
-                alt="AspireNext Logo"
+                className="w-10 h-10 object-contain drop-shadow-md"
+                alt="UDYVEXA Logo"
               />
             </div>
             <h1
-              className={`text-xl font-bold text-white whitespace-nowrap transition-all duration-200 ${
+              className={`text-xl font-bold text-white tracking-wide whitespace-nowrap transition-all duration-200 ${
                 isDesktopSidebarCollapsed
                   ? "hidden group-hover:block max-md:block"
                   : "block"
               }`}
             >
-              AspireNext Admin
+              UDYVEXA
             </h1>
           </div>
           <button

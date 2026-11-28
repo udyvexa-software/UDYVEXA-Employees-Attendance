@@ -351,3 +351,15 @@ CREATE POLICY "Service Role Full Access Attendances" ON public.attendances FOR A
 CREATE POLICY "Service Role Full Access Leaves" ON public.leaves FOR ALL USING (true);
 CREATE POLICY "Service Role Full Access Tasks" ON public.tasks FOR ALL USING (true);
 CREATE POLICY "Service Role Full Access Notifications" ON public.notifications FOR ALL USING (true);
+
+-- ---------------------------------------------------------
+-- GRANT PERMISSIONS TO API ROLES (anon, authenticated, service_role)
+-- ---------------------------------------------------------
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO anon, authenticated, service_role;

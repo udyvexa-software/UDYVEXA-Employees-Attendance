@@ -198,14 +198,14 @@ export const getAssigners = async (req, res) => {
     }
 
     const defaultId = targetAdmin?.id || "9f9a6dce-b328-4197-a1d0-c4956ae11eec";
-    const defaultName = "Aspire Super Admin (Supreme)";
+    const defaultName = "UDYVEXA Super Admin (Supreme)";
 
     const formatted = [
       {
         _id: defaultId,
         id: defaultId,
         name: defaultName,
-        rawName: targetAdmin?.name || "Aspire Super Admin",
+        rawName: targetAdmin?.name || "UDYVEXA Super Admin",
         role: "Supreme",
         label: defaultName,
       },
