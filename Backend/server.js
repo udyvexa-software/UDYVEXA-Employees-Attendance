@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import cors from "cors";
 import path from "path";
 import { fileURLToPath } from "url";
-import { supabase } from "./config/supabaseClient.js";
+import { supabase, supabaseKeyRole } from "./config/supabaseClient.js";
 
 dotenv.config();
 
@@ -123,6 +123,7 @@ app.get("/api/health", (req, res) => {
     status: "ok",
     service: "backend",
     environment: isVercel ? "vercel" : process.env.NODE_ENV || "development",
+    supabaseKeyRole,
     timestamp: new Date().toISOString(),
   });
 });

@@ -44,9 +44,15 @@ export default function IssueHolidayModal({
       onClose();
       onHolidayIssued?.();
     } catch (err) {
+      const apiMsg = err.response?.data?.message;
+      const apiDetail = err.response?.data?.error;
+      const displayMsg =
+        apiMsg && apiMsg !== "Error creating holiday"
+          ? apiMsg
+          : apiDetail || apiMsg || "Could not add holiday";
       pushToast({
         title: "Failed",
-        message: err.response?.data?.message || "Could not add holiday",
+        message: displayMsg,
         intent: "error",
       });
     } finally {

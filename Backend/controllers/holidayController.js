@@ -70,7 +70,24 @@ export const createHoliday = async (req, res) => {
       .single();
 
     if (error) {
-      return res.status(500).json({ message: "Error creating holiday", error: error.message });
+      console.error("❌ Error creating holiday in Supabase:", {
+        code: error.code,
+        message: error.message,
+        details: error.details,
+        hint: error.hint,
+      });
+
+      const isRlsError =
+        error.code === "42501" ||
+        String(error.message || "").toLowerCase().includes("row-level security");
+
+      return res.status(500).json({
+        message: isRlsError
+          ? "Database permission error (RLS): verify SUPABASE_SERVICE_ROLE_KEY on the backend is the service_role secret key, not the anon/publishable key."
+          : "Error creating holiday",
+        error: error.message,
+        code: error.code || undefined,
+      });
     }
 
     const formattedIstDate = new Intl.DateTimeFormat("en-IN", {
@@ -81,21 +98,25 @@ export const createHoliday = async (req, res) => {
       year: "numeric",
     }).format(parsedHolidayDate);
 
-    // Broadcast notifications to all admins
-    const currentUserId = req.admin?.id || req.admin?._id;
-    const { data: admins } = await supabase.from("admins").select("id");
+    // Broadcast notifications to all admins (non-fatal if notification dispatch fails)
+    try {
+      const currentUserId = req.admin?.id || req.admin?._id;
+      const { data: admins } = await supabase.from("admins").select("id");
 
-    for (const admin of admins || []) {
-      if (String(admin.id) !== String(currentUserId)) {
-        await createNotificationHelper({
-          title: "New Holiday Added",
-          message: `A new holiday "${title.trim()}" has been added on ${formattedIstDate}.`,
-          type: "holiday",
-          sender: currentUserId,
-          recipient: admin.id,
-          targetTab: "leave-management",
-        });
+      for (const admin of admins || []) {
+        if (String(admin.id) !== String(currentUserId)) {
+          await createNotificationHelper({
+            title: "New Holiday Added",
+            message: `A new holiday "${title.trim()}" has been added on ${formattedIstDate}.`,
+            type: "holiday",
+            sender: currentUserId,
+            recipient: admin.id,
+            targetTab: "leave-management",
+          });
+        }
       }
+    } catch (notifErr) {
+      console.error("⚠️ Holiday created, but notification broadcast failed:", notifErr?.message || notifErr);
     }
 
     res.status(201).json(formatHoliday(created));
