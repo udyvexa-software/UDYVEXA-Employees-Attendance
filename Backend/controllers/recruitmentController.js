@@ -90,6 +90,9 @@ export const getRecruitmentById = async (req, res) => {
   }
 };
 
+const ALLOWED_RECRUITMENT_STATUSES = ["Pending", "Accepted", "Rejected", "Placed", "Open", "Closed"];
+const MAX_RESUME_BASE64_LEN = 7 * 1024 * 1024; // ~5MB binary
+
 // 💼 Create a new recruitment
 export const createRecruitment = async (req, res) => {
   try {
@@ -106,30 +109,46 @@ export const createRecruitment = async (req, res) => {
       experience,
       resumeName,
       resumeData,
-      status,
     } = req.body || {};
 
-    const candidateName = fullName || title || "New Candidate";
-    const candidatePosition = position || department || "General";
+    const candidateName = String(fullName || title || "").trim();
+    const candidatePosition = String(position || department || "").trim();
+    const cleanEmail = String(email || "").trim();
+    const cleanMobile = String(mobile || "").trim();
+
+    if (!candidateName) {
+      return res.status(400).json({ message: "Candidate full name is required" });
+    }
+    if (!cleanEmail && !cleanMobile) {
+      return res.status(400).json({ message: "Email or mobile number is required" });
+    }
+    if (!candidatePosition) {
+      return res.status(400).json({ message: "Position is required" });
+    }
+
+    const rawResume = String(resumeData || "");
+    if (rawResume.length > MAX_RESUME_BASE64_LEN) {
+      return res.status(413).json({ message: "Resume file exceeds maximum allowed size (5 MB)" });
+    }
 
     const applicantDetails = {
       fullName: candidateName,
       dob: dob || "",
       gender: gender || "",
-      mobile: mobile || "",
-      email: email || "",
+      mobile: cleanMobile,
+      email: cleanEmail,
       position: candidatePosition,
       availability: availability || "",
       experience: experience || "",
-      resumeName: resumeName || "resume.pdf",
-      resumeData: resumeData || "",
+      resumeName: String(resumeName || "resume.pdf").slice(0, 180),
+      resumeData: rawResume,
     };
 
     const payload = {
       title: candidateName,
       department: JSON.stringify(applicantDetails),
       positions: 1,
-      status: status || "Pending",
+      status: "Pending",
     };
 
     const { data: created, error } = await supabase
@@ -160,12 +179,16 @@ export const updateRecruitmentStatus = async (req, res) => {
     const { id } = req.params;
     const { status } = req.body || {};
 
+    if (!status || !ALLOWED_RECRUITMENT_STATUSES.includes(status)) {
+      return res.status(400).json({ message: "Invalid recruitment status" });
+    }
+
     const { data: record, error } = await supabase
       .from("recruitments")
       .update({ status, updated_at: new Date().toISOString() })
       .eq("id", id)
       .select()
-      .single();
+      .maybeSingle();
 
     if (error || !record) {
       return res.status(404).json({ message: "Not found or update failed" });
@@ -215,7 +238,7 @@ export const exportRecruitmentsToExcel = async (req, res) => {
       Availability: rec.availability,
       Gender: rec.gender,
       "DOB": rec.dob,
-      Status: rec.status,
+      status: rec.status,
       "Applied At": rec.createdAt,
     }));
 
@@ -229,7 +252,7 @@ export const exportRecruitmentsToExcel = async (req, res) => {
       "Availability",
       "Gender",
       "DOB",
-      "Status",
+      "status",
       "Applied At",
     ];
     const buffer = await generateExcel("Recruitments", headers, exportData);

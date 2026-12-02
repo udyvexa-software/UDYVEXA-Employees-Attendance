@@ -9,6 +9,14 @@ const DEFAULT_ASSIGNEE = {
   id: "9f9a6dce-b328-4197-a1d0-c4956ae11eec",
 };
 
+const getISTDateKey = (date = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+
 const CreateDailyUpdateModal = ({
   isOpen,
   onClose,
@@ -18,7 +26,7 @@ const CreateDailyUpdateModal = ({
   existingUpdate,
 }) => {
   const [formData, setFormData] = useState({
-    date: new Date().toISOString().split("T")[0],
+    date: getISTDateKey(),
     assignedBy: DEFAULT_ASSIGNEE.name,
     assignedById: DEFAULT_ASSIGNEE.id,
     taskDetails: "",
@@ -29,20 +37,10 @@ const CreateDailyUpdateModal = ({
   const [infoModalMessage, setInfoModalMessage] = useState("");
   const [infoModalTitle, setInfoModalTitle] = useState("");
 
-  const [assigners, setAssigners] = useState([
-    {
-      _id: DEFAULT_ASSIGNEE.id,
-      id: DEFAULT_ASSIGNEE.id,
-      name: DEFAULT_ASSIGNEE.name,
-      role: "Supreme",
-    },
-  ]);
-  const [loadingAssigners, setLoadingAssigners] = useState(false);
-
   useEffect(() => {
-    // Fetch Supreme Admin assigner information
+    if (!isOpen || existingUpdate) return;
+    // Fetch Supreme Admin assigner information when creating a new update
     const fetchAssigners = async () => {
-      setLoadingAssigners(true);
       try {
         const res = await axios.get("/admin/assigners");
         const list = res.data?.data || res.data || [];
@@ -52,39 +50,22 @@ const CreateDailyUpdateModal = ({
             (a.name && a.name.toLowerCase().includes("super admin"))
         );
         const resolvedId = supreme?._id || supreme?.id || DEFAULT_ASSIGNEE.id;
-        const supremeObj = {
-          _id: resolvedId,
-          id: resolvedId,
-          name: DEFAULT_ASSIGNEE.name,
-          role: "Supreme",
-        };
-        setAssigners([supremeObj]);
         setFormData((prev) => ({
           ...prev,
           assignedById: resolvedId,
         }));
       } catch (err) {
         console.error("Failed to fetch assigners", err);
-        setAssigners([
-          {
-            _id: DEFAULT_ASSIGNEE.id,
-            id: DEFAULT_ASSIGNEE.id,
-            name: DEFAULT_ASSIGNEE.name,
-            role: "Supreme",
-          },
-        ]);
-      } finally {
-        setLoadingAssigners(false);
       }
     };
     fetchAssigners();
-  }, []);
+  }, [isOpen, existingUpdate]);
 
   useEffect(() => {
     if (existingUpdate) {
       const parsedDate = existingUpdate.date
-        ? new Date(existingUpdate.date).toISOString().split("T")[0]
-        : new Date().toISOString().split("T")[0];
+        ? getISTDateKey(new Date(existingUpdate.date))
+        : getISTDateKey();
 
       const currentAssignedBy =
         existingUpdate.assignedBy &&
@@ -106,7 +87,7 @@ const CreateDailyUpdateModal = ({
       });
     } else {
       setFormData({
-        date: new Date().toISOString().split("T")[0],
+        date: getISTDateKey(),
         assignedBy: DEFAULT_ASSIGNEE.name,
         assignedById: DEFAULT_ASSIGNEE.id,
         taskDetails: "",

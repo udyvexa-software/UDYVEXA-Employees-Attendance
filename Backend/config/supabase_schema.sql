@@ -174,46 +174,7 @@ CREATE TABLE IF NOT EXISTS public.notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON public.notifications(recipient_id, is_read);
 
 -- ---------------------------------------------------------
--- 10. COLLEGES TABLE (Academic Partners / Colleges)
--- ---------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.colleges (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name TEXT NOT NULL,
-    code TEXT DEFAULT '',
-    location TEXT DEFAULT '',
-    details JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ---------------------------------------------------------
--- 11. INSTITUTES TABLE
--- ---------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.institutes (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name TEXT NOT NULL,
-    code TEXT DEFAULT '',
-    location TEXT DEFAULT '',
-    details JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ---------------------------------------------------------
--- 12. FRP TABLE (Faculty / Research Programs)
--- ---------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.frp (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    title TEXT NOT NULL,
-    description TEXT DEFAULT '',
-    user_id UUID REFERENCES public.admins(id) ON DELETE SET NULL,
-    details JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ---------------------------------------------------------
--- 13. PAYROLL MEMBERS & PAYSLIPS TABLES
+-- 10. PAYROLL MEMBERS & PAYSLIPS TABLES
 -- ---------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.payroll_members (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -228,7 +189,7 @@ CREATE TABLE IF NOT EXISTS public.payroll_members (
 );
 
 -- ---------------------------------------------------------
--- 14. RECRUITMENTS TABLE
+-- 11. RECRUITMENTS TABLE
 -- ---------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.recruitments (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -241,19 +202,7 @@ CREATE TABLE IF NOT EXISTS public.recruitments (
 );
 
 -- ---------------------------------------------------------
--- 15. SCHOLARSHIPS TABLE
--- ---------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.scholarships (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    title TEXT NOT NULL,
-    amount NUMERIC DEFAULT 0,
-    description TEXT DEFAULT '',
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ---------------------------------------------------------
--- 16. COLLABORATIONS TABLE
+-- 12. COLLABORATIONS TABLE
 -- ---------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.collaborations (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -262,78 +211,6 @@ CREATE TABLE IF NOT EXISTS public.collaborations (
     details JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ---------------------------------------------------------
--- 17. FORMS & FORM DATA TABLES
--- ---------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.forms (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    title TEXT NOT NULL,
-    fields JSONB DEFAULT '[]'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.book_demo (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name TEXT,
-    email TEXT,
-    phone TEXT,
-    college TEXT,
-    message TEXT,
-    status TEXT DEFAULT 'Pending',
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ---------------------------------------------------------
--- 18. ASPIRE TEST / EXAMS TABLES
--- ---------------------------------------------------------
-CREATE TABLE IF NOT EXISTS public.tests (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    test_id TEXT UNIQUE NOT NULL,
-    title TEXT NOT NULL,
-    description TEXT DEFAULT '',
-    applicable_to JSONB DEFAULT '[]'::jsonb,
-    question_count INT DEFAULT 30,
-    duration_minutes INT DEFAULT 60,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.questions (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    subject TEXT NOT NULL, -- test_id mapping
-    text TEXT DEFAULT '',
-    options JSONB DEFAULT '[]'::jsonb,
-    correct_answer TEXT DEFAULT '',
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.results (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    test_id TEXT NOT NULL,
-    test_title TEXT DEFAULT '',
-    user_id UUID,
-    user_name TEXT DEFAULT '',
-    email TEXT DEFAULT '',
-    score NUMERIC DEFAULT 0,
-    total_questions INT DEFAULT 0,
-    answers JSONB DEFAULT '[]'::jsonb,
-    meta JSONB DEFAULT '{}'::jsonb,
-    is_new BOOLEAN DEFAULT TRUE,
-    submitted_at TIMESTAMPTZ DEFAULT NOW(),
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.test_users (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    name TEXT,
-    email TEXT,
-    role TEXT,
-    meta JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- ---------------------------------------------------------

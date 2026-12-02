@@ -4,34 +4,24 @@ import { motion } from "framer-motion";
 import SkeletonLoader from "./layout/SkeletonLoader";
 import NoAccess from "./layout/NoAccess";
 
-// Dynamic lazy imports for all section components
+// Dynamic lazy imports for corporate section components
 const AttendanceSection = lazy(() => import("./attendance"));
-const ExamsSection = lazy(() => import("./sections/ExamsSection"));
-const FRPSection = lazy(() => import("./sections/FRPSection"));
-const FormsSection = lazy(() => import("./sections/FormsSection"));
-const ScholarshipsSection = lazy(() => import("./sections/ScholarshipsSection"));
-const CollaborationsSection = lazy(() => import("./sections/CollaborationsSection"));
+const LeaveManagementSection = lazy(() => import("./sections/LeaveManagementSection"));
+const TasksSection = lazy(() => import("./sections/TasksSection"));
+const PayrollSection = lazy(() => import("./sections/PayrollSection"));
 const RecruitmentsSection = lazy(() => import("./sections/RecruitmentsSection"));
+const CollaborationsSection = lazy(() => import("./sections/CollaborationsSection"));
 const SecuritySection = lazy(() => import("./sections/SecuritySection"));
 const MouSection = lazy(() => import("./sections/MouSection"));
 const EditProfileSection = lazy(() => import("./sections/EditProfileSection"));
-const TasksSection = lazy(() => import("./sections/TasksSection"));
-const AcademicPartnersSection = lazy(() => import("./sections/AcademicPartnersSection"));
-const PayrollSection = lazy(() => import("./sections/PayrollSection"));
-const StudentOnboardingSection = lazy(() => import("./sections/StudentOnboardingSection"));
 
 const sections = {
   attendance: AttendanceSection,
+  "leave-management": LeaveManagementSection,
   tasks: TasksSection,
-  exams: ExamsSection,
-  frp: FRPSection,
   payroll: PayrollSection,
-  "academic-partners": AcademicPartnersSection,
-  "student-onboarding": StudentOnboardingSection,
-  studentLeads: FormsSection,
-  scholarships: ScholarshipsSection,
-  collaborations: CollaborationsSection,
   recruitments: RecruitmentsSection,
+  collaborations: CollaborationsSection,
   security: SecuritySection,
   mouUploads: MouSection,
   mouuploads: MouSection,

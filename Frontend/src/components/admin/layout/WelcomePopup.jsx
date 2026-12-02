@@ -37,7 +37,7 @@ const WelcomePopup = ({ show, onClose, role, adminName }) => {
             className="bg-white rounded-2xl shadow-2xl p-8 text-center max-w-sm"
           >
             <h2 className="text-2xl font-bold text-indigo-700 mb-2">
-              Welcome {adminName || (role === "supreme" ? "Supreme Admin" : "Admin")} 🎉
+              Welcome {adminName || (role?.toLowerCase() === "supreme" ? "Supreme Admin" : "Admin")} 🎉
             </h2>
             <p className="text-slate-600 mb-6">
               You have successfully logged in to UDYVEXA Admin Portal.

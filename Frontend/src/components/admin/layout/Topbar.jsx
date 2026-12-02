@@ -7,14 +7,33 @@ import {
   RefreshCw,
   Bell,
   CheckCheck,
+  Search,
 } from "lucide-react";
-import Logo from "../../../assets/udyvexa-logo.png";
+import Logo from "../../../assets/udyvexa-mark.png";
 import axiosConfig from "../../../axiosConfig";
 import { supabase } from "../../../supabaseClient";
+
+const SECTION_TITLES = {
+  attendance: "Dashboard",
+  "leave-management": "Leave Management",
+  tasks: "Tasks & Standup",
+  payroll: "Payroll",
+  recruitments: "Recruitments",
+  collaborations: "Collaborations",
+  security: "Security & Roles",
+  mouUploads: "MOU Documents",
+  mouuploads: "MOU Documents",
+  "edit-profile": "Edit Profile",
+};
 
 function capitalizeFirstLetter(string) {
   if (!string) return "";
   return string.charAt(0).toUpperCase() + string.slice(1);
+}
+
+function formatTabTitle(tabId) {
+  if (!tabId) return "";
+  return SECTION_TITLES[tabId] || capitalizeFirstLetter(tabId);
 }
 
 function timeAgo(dateString) {
@@ -54,6 +73,7 @@ export default function Topbar({
 
   const dropdownRef = useRef(null);
   const profileDropdownRef = useRef(null);
+  const fetchNotificationsRef = useRef(null);
 
   // Real-time listener for notification updates
   useEffect(() => {
@@ -67,12 +87,10 @@ export default function Topbar({
 
     userChannel
       .on("broadcast", { event: "TASK_EVENT" }, () => {
-        console.log("[TOPBAR REALTIME] Received TASK_EVENT, refreshing notifications...");
-        fetchAllNotifications();
+        fetchNotificationsRef.current?.();
       })
       .on("broadcast", { event: "NOTIFICATION_EVENT" }, () => {
-        console.log("[TOPBAR REALTIME] Received NOTIFICATION_EVENT, refreshing notifications...");
-        fetchAllNotifications();
+        fetchNotificationsRef.current?.();
       })
       .on(
         "postgres_changes",
@@ -83,8 +101,7 @@ export default function Topbar({
           filter: `recipient_id=eq.${String(userId).trim()}`,
         },
         () => {
-          console.log("[TOPBAR REALTIME] Received postgres_changes on notifications, refreshing...");
-          fetchAllNotifications();
+          fetchNotificationsRef.current?.();
         }
       )
       .subscribe();
@@ -96,8 +113,7 @@ export default function Topbar({
       });
       supremeChannel
         .on("broadcast", { event: "TASK_EVENT" }, () => {
-          console.log("[TOPBAR REALTIME] Received Supreme TASK_EVENT, refreshing notifications...");
-          fetchAllNotifications();
+          fetchNotificationsRef.current?.();
         })
         .subscribe();
     }
@@ -112,7 +128,7 @@ export default function Topbar({
 
   const fetchAllNotifications = async () => {
     try {
-      const promises = [axiosConfig.get("/notifications?all=true")];
+      const promises = [axiosConfig.get("/notifications")];
 
       if (role === "Supreme") {
         promises.push(axiosConfig.get("/tasks/supreme-notifications"));
@@ -123,25 +139,8 @@ export default function Topbar({
 
       const results = await Promise.allSettled(promises);
       const combinedNotifications = [];
-
-      // Process /notifications
-      if (results[0]?.status === "fulfilled") {
-        const list = Array.isArray(results[0].value.data) ? results[0].value.data : [];
-        combinedNotifications.push(
-          ...list.map((n) => ({
-            id: n._id,
-            title: n.title,
-            message: n.message,
-            type: n.type || "general",
-            targetTab: n.targetTab || "attendance",
-            targetId: n.targetId,
-            isRead: n.isRead ?? n.read ?? false,
-            createdAt: n.createdAt,
-            avatar: n.sender?.profilePicture || null,
-            senderName: n.sender?.name || null,
-          }))
-        );
-      }
+      const seenTaskRequestIds = new Set();
+      const seenNewTaskIds = new Set();
 
       const currentUserIdStr = String(admin?._id || admin?.id || "").trim();
       const currentAdminName = adminName ? String(adminName).trim().toLowerCase() : "";
@@ -157,34 +156,39 @@ export default function Topbar({
 
       if (role === "Supreme") {
         if (results[1]?.status === "fulfilled") {
-          const supremeTasks = Array.isArray(results[1].value.data) ? results[1].value.data : [];
-          combinedNotifications.push(
-            ...supremeTasks.flatMap((task) =>
-              Array.isArray(task.requests)
-                ? task.requests
-                    .filter((req) => !req.readBySupreme && !isOwnMessage(req))
-                    .map((req) => ({
-                      id: req._id,
-                      type: "supreme_task",
-                      title: req.requestedBy?.name || "Task Request",
-                      message: req.message,
-                      targetTab: "tasks",
-                      task: task,
-                      isRead: false,
-                      createdAt: req.createdAt,
-                      senderName: req.requestedBy?.name,
-                    }))
-                : []
-            )
-          );
+          const supremeTasks = Array.isArray(results[1].value.data)
+            ? results[1].value.data
+            : (results[1].value.data?.data || []);
+          supremeTasks.forEach((task) => {
+            if (Array.isArray(task.requests)) {
+              task.requests
+                .filter((req) => !req.readBySupreme && !isOwnMessage(req))
+                .forEach((req) => {
+                  if (task._id) seenTaskRequestIds.add(String(task._id));
+                  combinedNotifications.push({
+                    id: req._id,
+                    type: "supreme_task",
+                    title: req.requestedBy?.name || "Task Request",
+                    message: req.message,
+                    targetTab: "tasks",
+                    task: task,
+                    isRead: false,
+                    createdAt: req.createdAt,
+                    senderName: req.requestedBy?.name,
+                  });
+                });
+            }
+          });
         }
       } else {
         if (results[1]?.status === "fulfilled") {
-          const tasksData = Array.isArray(results[1].value.data) ? results[1].value.data : [];
-          combinedNotifications.push(
-            ...tasksData
-              .filter((task) => task.isNew)
-              .map((task) => ({
+          const rawTasks = results[1].value.data;
+          const tasksData = Array.isArray(rawTasks) ? rawTasks : (rawTasks?.data || []);
+          tasksData
+            .filter((task) => task.isNew)
+            .forEach((task) => {
+              if (task._id) seenNewTaskIds.add(String(task._id));
+              combinedNotifications.push({
                 id: task._id,
                 type: "new_task",
                 title: task.title,
@@ -193,32 +197,57 @@ export default function Topbar({
                 task: task,
                 isRead: false,
                 createdAt: task.createdAt,
-              }))
-          );
+              });
+            });
         }
 
         if (results[2]?.status === "fulfilled") {
-          const normalData = Array.isArray(results[2].value.data) ? results[2].value.data : [];
-          combinedNotifications.push(
-            ...normalData.flatMap((task) =>
-              Array.isArray(task.requests)
-                ? task.requests
-                    .filter((req) => !req.readByNormal && !isOwnMessage(req))
-                    .map((req) => ({
-                      id: req._id,
-                      type: "normal_task",
-                      title: task.title,
-                      message: `New message from ${req.requestedBy?.name || "Admin"}`,
-                      targetTab: "tasks",
-                      task: task,
-                      isRead: false,
-                      createdAt: req.createdAt,
-                      senderName: req.requestedBy?.name,
-                    }))
-                : []
-            )
-          );
+          const normalData = Array.isArray(results[2].value.data)
+            ? results[2].value.data
+            : (results[2].value.data?.data || []);
+          normalData.forEach((task) => {
+            if (Array.isArray(task.requests)) {
+              task.requests
+                .filter((req) => !req.readByNormal && !isOwnMessage(req))
+                .forEach((req) => {
+                  if (task._id) seenTaskRequestIds.add(String(task._id));
+                  combinedNotifications.push({
+                    id: req._id,
+                    type: "normal_task",
+                    title: task.title,
+                    message: `New message from ${req.requestedBy?.name || "Admin"}`,
+                    targetTab: "tasks",
+                    task: task,
+                    isRead: false,
+                    createdAt: req.createdAt,
+                    senderName: req.requestedBy?.name,
+                  });
+                });
+            }
+          });
         }
+      }
+
+      // Process /notifications (deduplicating task_request / task_assigned already represented with full task objects)
+      if (results[0]?.status === "fulfilled") {
+        const list = Array.isArray(results[0].value.data) ? results[0].value.data : [];
+        list.forEach((n) => {
+          const tid = n.targetId ? String(n.targetId) : "";
+          if (n.type === "task_request" && tid && seenTaskRequestIds.has(tid)) return;
+          if (n.type === "task_assigned" && tid && seenNewTaskIds.has(tid)) return;
+          combinedNotifications.push({
+            id: n._id,
+            title: n.title,
+            message: n.message,
+            type: n.type || "general",
+            targetTab: n.targetTab || "attendance",
+            targetId: n.targetId,
+            isRead: n.isRead ?? n.read ?? false,
+            createdAt: n.createdAt,
+            avatar: n.sender?.profilePicture || null,
+            senderName: n.sender?.name || null,
+          });
+        });
       }
 
       // Sort: Unread first, then by creation date descending
@@ -234,6 +263,8 @@ export default function Topbar({
       console.error("Error fetching notifications:", error);
     }
   };
+
+  fetchNotificationsRef.current = fetchAllNotifications;
 
   const fetchTaskCounts = async () => {
     try {
@@ -274,7 +305,7 @@ export default function Topbar({
           )
         );
       }
-      fetchAllNotifications();
+      fetchNotificationsRef.current?.();
     };
 
     window.addEventListener("taskRequestsRead", handleTaskRequestsRead);
@@ -285,7 +316,7 @@ export default function Topbar({
 
   useEffect(() => {
     if (notificationDropdownOpen) {
-      fetchAllNotifications();
+      fetchNotificationsRef.current?.();
     }
   }, [notificationDropdownOpen]);
 
@@ -371,11 +402,19 @@ export default function Topbar({
   const handleMarkAllRead = async (e) => {
     e.stopPropagation();
     try {
-      await Promise.all([
+      const requests = [
         axiosConfig.patch("/notifications/read-all").catch(() => {}),
-        axiosConfig.post("/tasks/mark-supreme-requests-read").catch(() => {}),
-        axiosConfig.post("/tasks/mark-normal-requests-read").catch(() => {}),
-      ]);
+      ];
+      if (role === "Supreme") {
+        requests.push(
+          axiosConfig.post("/tasks/mark-supreme-requests-read").catch(() => {})
+        );
+      } else {
+        requests.push(
+          axiosConfig.post("/tasks/mark-normal-requests-read").catch(() => {})
+        );
+      }
+      await Promise.all(requests);
       setAllNotifications([]);
     } catch (err) {
       console.error("Error marking all notifications as read:", err);
@@ -383,28 +422,40 @@ export default function Topbar({
   };
 
   return (
-    <header className="h-20 flex items-center justify-between px-3 md:px-6 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm z-30 relative w-full max-w-full">
+    <header className="h-18 md:h-20 flex items-center justify-between px-3 md:px-8 bg-white/85 backdrop-blur-md border-b border-slate-200/80 shadow-xs z-30 sticky top-0 w-full max-w-full">
       {/* Left Section */}
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
-          className="md:hidden p-2 rounded-md text-slate-600 hover:bg-slate-100 shrink-0 transition cursor-pointer"
+          className="md:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 shrink-0 transition cursor-pointer"
           onClick={toggleSidebar}
           title="Toggle Sidebar"
         >
-          <Menu className="w-6 h-6" />
+          <Menu className="w-5 h-5" />
         </button>
 
         <div className="hidden md:flex items-center gap-3">
-          <h1 className="text-xl font-bold text-slate-800 tracking-tight">
-            {capitalizeFirstLetter(activeTab)}
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+            {formatTabTitle(activeTab)}
           </h1>
         </div>
 
         {/* Mobile logo & Title */}
         <div className="md:hidden flex items-center gap-2 min-w-0">
           <img src={Logo} className="w-7 h-7 object-contain shrink-0" alt="UDYVEXA Logo" />
-          <h1 className="text-sm font-bold text-slate-800 truncate">{capitalizeFirstLetter(activeTab)}</h1>
+          <h1 className="text-sm font-bold text-slate-900 truncate">{formatTabTitle(activeTab)}</h1>
+        </div>
+      </div>
+
+      {/* Center Search Bar (Image 2 style) */}
+      <div className="hidden md:flex items-center flex-1 max-w-md mx-6">
+        <div className="relative w-full">
+          <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            placeholder="Search by employee, department or task..."
+            className="w-full pl-10 pr-4 py-2 bg-slate-100/80 hover:bg-slate-100 focus:bg-white text-xs sm:text-sm text-slate-800 placeholder-slate-400 rounded-full border border-slate-200/80 focus:border-[#018ffc] focus:ring-2 focus:ring-[#018ffc]/20 outline-none transition-all shadow-2xs"
+          />
         </div>
       </div>
 
@@ -413,10 +464,10 @@ export default function Topbar({
         <button
           type="button"
           onClick={onRefresh}
-          className="p-2 rounded-md text-slate-600 hover:bg-slate-100 cursor-pointer transition"
+          className="p-2 rounded-full text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer transition"
           title="Refresh"
         >
-          <RefreshCw className="w-5 h-5" />
+          <RefreshCw className="w-4 h-4" />
         </button>
 
         {/* Notification Bell Dropdown */}
@@ -427,9 +478,9 @@ export default function Topbar({
             className="p-2 rounded-full text-slate-600 hover:bg-slate-100 relative cursor-pointer transition"
             title="Notifications"
           >
-            <Bell className="w-6 h-6" />
+            <Bell className="w-5 h-5" />
             {unreadCount > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 bg-red-500 text-white text-[10px] font-bold rounded-full h-5 min-w-[20px] px-1 flex items-center justify-center border-2 border-white shadow-sm">
+              <span className="absolute -top-0.5 -right-0.5 bg-rose-500 text-white text-[10px] font-bold rounded-full h-5 min-w-[20px] px-1 flex items-center justify-center border-2 border-white shadow-sm">
                 {unreadCount > 99 ? "99+" : unreadCount}
               </span>
             )}
@@ -443,7 +494,7 @@ export default function Topbar({
                 <div className="flex items-center gap-2">
                   <h3 className="font-bold text-slate-800 text-sm">Notifications</h3>
                   {unreadCount > 0 && (
-                    <span className="bg-indigo-100 text-indigo-700 text-xs font-semibold px-2 py-0.5 rounded-full">
+                    <span className="bg-sky-100 text-[#018ffc] text-xs font-semibold px-2 py-0.5 rounded-full">
                       {unreadCount} new
                     </span>
                   )}
@@ -452,7 +503,7 @@ export default function Topbar({
                   <button
                     type="button"
                     onClick={handleMarkAllRead}
-                    className="text-xs text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-1 transition cursor-pointer"
+                    className="text-xs text-[#018ffc] hover:text-[#0070c9] font-semibold flex items-center gap-1 transition cursor-pointer"
                   >
                     <CheckCheck size={14} /> Mark all read
                   </button>
@@ -466,9 +517,9 @@ export default function Topbar({
                     <div
                       key={n.id}
                       onClick={() => handleNotificationClick(n)}
-                      className="p-3.5 bg-indigo-50/70 border-l-4 border-indigo-600 hover:bg-indigo-100/60 cursor-pointer transition flex items-start gap-3"
+                      className="p-3.5 bg-sky-50/50 border-l-4 border-[#018ffc] hover:bg-sky-100/50 cursor-pointer transition flex items-start gap-3"
                     >
-                      <div className="w-8 h-8 rounded-full bg-indigo-200 text-indigo-700 font-bold flex items-center justify-center text-xs shrink-0 mt-0.5">
+                      <div className="w-8 h-8 rounded-full bg-sky-100 text-[#018ffc] font-bold flex items-center justify-center text-xs shrink-0 mt-0.5">
                         {n.senderName ? n.senderName.charAt(0).toUpperCase() : "N"}
                       </div>
                       <div className="flex-1 min-w-0">
@@ -499,7 +550,7 @@ export default function Topbar({
                   </div>
                   <div className="h-8 w-px bg-slate-200"></div>
                   <div className="text-center">
-                    <p className="font-bold text-blue-600 text-base">{taskCounts.inProgressCount}</p>
+                    <p className="font-bold text-[#018ffc] text-base">{taskCounts.inProgressCount}</p>
                     <p className="text-[11px] text-slate-500 font-medium">In Progress</p>
                   </div>
                 </div>
@@ -508,7 +559,7 @@ export default function Topbar({
           )}
         </div>
 
-        {/* User Profile Dropdown */}
+        {/* User Profile Dropdown (Image 2 style) */}
         <div
           ref={profileDropdownRef}
           className="relative shrink-0"
@@ -520,35 +571,35 @@ export default function Topbar({
             onClick={() => setDropdownOpen((prev) => !prev)}
             aria-expanded={dropdownOpen}
             aria-haspopup="true"
-            className="flex items-center gap-2 px-3 py-2 rounded-lg transition hover:bg-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-full transition hover:bg-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#018ffc]/20 border border-slate-200/80 bg-white shadow-2xs"
           >
-            <div className="w-9 h-9 rounded-full overflow-hidden border border-slate-200 shadow-xs shrink-0 flex items-center justify-center bg-slate-100">
+            <div className="w-8 h-8 rounded-full overflow-hidden border border-sky-200 shadow-2xs shrink-0 flex items-center justify-center bg-slate-100">
               <img
                 src={
                   profilePictureUrl
                     ? profilePictureUrl
                     : `https://ui-avatars.com/api/?name=${encodeURIComponent(
                         adminName || "Admin"
-                      )}&background=random`
+                      )}&background=018ffc&color=fff`
                 }
                 alt="Profile"
                 className="w-full h-full object-cover"
                 onError={(e) => {
                   e.currentTarget.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
                     adminName || "Admin"
-                  )}&background=random`;
+                  )}&background=018ffc&color=fff`;
                 }}
               />
             </div>
-            <div className="hidden md:flex flex-col items-start">
-              <span className="text-sm font-semibold text-slate-700 max-w-[130px] truncate" title={adminName}>
-                {adminName}
+            <div className="hidden sm:flex flex-col items-start pr-1">
+              <span className="text-xs font-bold text-slate-800 max-w-[120px] truncate leading-tight" title={adminName}>
+                {adminName || "Admin"}
               </span>
-              <span className="text-xs text-slate-500">{role}</span>
+              <span className="text-[10px] text-slate-500 font-medium">{role || "Staff"}</span>
             </div>
             <ChevronDown
-              className={`w-4 h-4 text-slate-600 transition-transform duration-200 ${
-                dropdownOpen ? "rotate-180 text-indigo-600" : ""
+              className={`w-3.5 h-3.5 text-slate-500 transition-transform duration-200 ${
+                dropdownOpen ? "rotate-180 text-[#018ffc]" : ""
               }`}
             />
           </button>
@@ -563,8 +614,8 @@ export default function Topbar({
               }
             `}
           >
-            <div className="bg-white rounded-xl shadow-xl border border-slate-200/80 overflow-hidden divide-y divide-slate-100 max-h-[80vh] overflow-y-auto">
-              <div className="px-4 py-3 bg-slate-50/80 md:hidden">
+            <div className="bg-white rounded-2xl shadow-xl border border-slate-200/80 overflow-hidden divide-y divide-slate-100 max-h-[80vh] overflow-y-auto">
+              <div className="px-4 py-3 bg-slate-50/80 sm:hidden">
                 <p className="text-xs font-semibold text-slate-800 truncate">{adminName}</p>
                 <p className="text-[11px] text-slate-500">{role}</p>
               </div>
@@ -575,9 +626,9 @@ export default function Topbar({
                     onChangeTab("edit-profile");
                     setDropdownOpen(false);
                   }}
-                  className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 transition cursor-pointer font-medium"
+                  className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-slate-700 hover:bg-sky-50 hover:text-[#018ffc] transition cursor-pointer font-medium"
                 >
-                  <Edit className="w-4 h-4 text-slate-400 group-hover:text-indigo-500" />
+                  <Edit className="w-4 h-4 text-slate-400 group-hover:text-[#018ffc]" />
                   Edit Profile
                 </button>
               </div>
@@ -592,7 +643,7 @@ export default function Topbar({
                   className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 hover:text-red-700 transition cursor-pointer font-medium"
                 >
                   <LogOut className="w-4 h-4 text-red-500" />
-                  Logout
+                  Sign Out
                 </button>
               </div>
             </div>

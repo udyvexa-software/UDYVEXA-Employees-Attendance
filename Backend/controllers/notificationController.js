@@ -45,11 +45,13 @@ export const createNotificationHelper = async ({
   }
 
   const tenSecondsAgo = new Date(Date.now() - 10000).toISOString();
+  const normalizedTargetId = targetId ? String(targetId) : "";
   const { data: existingDuplicate } = await supabase
     .from("notifications")
     .select("*")
     .eq("recipient_id", receiverId)
     .eq("type", type)
+    .eq("target_id", normalizedTargetId)
     .gte("created_at", tenSecondsAgo)
     .maybeSingle();
 
@@ -192,7 +194,8 @@ export const markAllAsRead = async (req, res) => {
         read: true,
         read_at: new Date().toISOString(),
       })
-      .eq("recipient_id", currentUserId);
+      .eq("recipient_id", currentUserId)
+      .eq("is_read", false);
 
     res.status(200).json({ message: "All notifications marked as read" });
   } catch (error) {

@@ -9,6 +9,11 @@ import {
   X,
   ExternalLink,
   AlertTriangle,
+  Calendar,
+  Clock,
+  User,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import axios from "../../../axiosConfig";
 import { useToast } from "./Toast";
@@ -31,15 +36,16 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
     return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
   };
 
-  const DetailCard = ({ icon: Icon, label, value }) => (
-    <div className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg">
-      <Icon className="w-5 h-5 text-slate-500 mt-1 shrink-0" />
-      <div>
-        <p className="text-xs font-semibold text-slate-500">{label}</p>
-        <p className="text-sm text-slate-800 break-words">{value || "—"}</p>
-      </div>
-    </div>
-  );
+  const calculateDays = (start, end) => {
+    if (!start) return 1;
+    const s = new Date(start);
+    const e = new Date(end || start);
+    const diffTime = Math.abs(e.getTime() - s.getTime());
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+    return isNaN(diffDays) ? 1 : diffDays;
+  };
+
+  const daysCount = calculateDays(leave.startDate, leave.endDate);
 
   const rawDoc = leave.documentUrl || "";
   const isPlaceholder =
@@ -83,46 +89,156 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
       }
     } catch (err) {
       console.error("Error retrieving leave document URL:", err);
-      // Fallback: try opening stream endpoint directly in new tab
-      const leaveId = leave._id || leave.id;
-      const streamUrl = `${axios.defaults.baseURL}/leaves/${leaveId}/document`;
-      window.open(streamUrl, "_blank", "noopener,noreferrer");
+      const errMsg =
+        err.response?.data?.message ||
+        err.message ||
+        "Failed to open leave document.";
+      pushToast({
+        title: "Document Unavailable",
+        message: errMsg,
+        intent: "error",
+      });
     } finally {
       setLoadingDoc(false);
     }
   };
 
+  const employeeName = leave.user?.name || "Staff Member";
+  const employeeEmail = leave.user?.email || "";
+  const initial = employeeName.charAt(0).toUpperCase();
+
+  const isApproved = leave.status === "approved";
+  const isPending = leave.status === "pending";
+  const isRejected = leave.status === "rejected";
+
   return (
     <>
       <tr
         onClick={() => setIsOpen(!isOpen)}
-        className="border-b border-slate-200 hover:bg-slate-50 cursor-pointer transition-colors"
+        className={`border-b border-slate-100 hover:bg-sky-50/40 transition-colors cursor-pointer group ${
+          isOpen ? "bg-sky-50/30" : ""
+        }`}
       >
-        <td className="p-3 font-medium text-slate-800">{leave.user?.name || "N/A"}</td>
-        <td className="p-3 capitalize">{leave.leaveType}</td>
-        <td className="p-3">{formatCalendarDate(leave.startDate)}</td>
-        <td className="p-3">{formatCalendarDate(leave.endDate)}</td>
-        <td className="p-3">
+        {/* Employee */}
+        <td className="px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-sky-100 to-blue-200 border border-sky-300/50 text-[#018ffc] font-black text-xs flex items-center justify-center shrink-0 shadow-2xs">
+              {initial}
+            </div>
+            <div>
+              <p className="font-bold text-slate-800 text-sm group-hover:text-[#018ffc] transition-colors">
+                {employeeName}
+              </p>
+              {employeeEmail && (
+                <p className="text-[11px] text-slate-400 font-normal leading-tight">
+                  {employeeEmail}
+                </p>
+              )}
+            </div>
+          </div>
+        </td>
+
+        {/* Leave Type */}
+        <td className="px-5 py-4">
           <span
-            className={`px-2.5 py-1 text-xs font-semibold rounded-full capitalize ${
-              leave.status === "approved"
-                ? "bg-green-100 text-green-800"
-                : leave.status === "pending"
-                ? "bg-yellow-100 text-yellow-800"
-                : "bg-red-100 text-red-800"
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold capitalize border ${
+              leave.leaveType === "emergency"
+                ? "bg-amber-50 text-amber-700 border-amber-200/80"
+                : leave.leaveType === "scheduled"
+                ? "bg-sky-50 text-[#0066cc] border-sky-200/80"
+                : "bg-purple-50 text-purple-700 border-purple-200/80"
             }`}
           >
-            {leave.status}
+            <Tag className="w-3 h-3 shrink-0" />
+            {leave.leaveType || "Standard"}
           </span>
         </td>
-        <td className="p-3 text-right">
-          <ChevronDown
-            className={`w-5 h-5 text-slate-400 inline-block transition-transform ${
-              isOpen ? "rotate-180" : ""
-            }`}
-          />
+
+        {/* Start & End Dates */}
+        <td className="px-5 py-4 text-xs font-medium text-slate-600">
+          <div className="flex items-center gap-1.5">
+            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span>
+              {formatCalendarDate(leave.startDate)}
+              {leave.endDate && leave.endDate !== leave.startDate && (
+                <span className="text-slate-400"> → {formatCalendarDate(leave.endDate)}</span>
+              )}
+            </span>
+          </div>
+        </td>
+
+        {/* Duration Days */}
+        <td className="px-5 py-4">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 font-bold text-xs">
+            <Clock className="w-3 h-3 text-slate-400" />
+            {daysCount} {daysCount === 1 ? "day" : "days"}
+          </span>
+        </td>
+
+        {/* Status */}
+        <td className="px-5 py-4">
+          {isApproved && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-2xs">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              Approved
+            </span>
+          )}
+          {isPending && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200/80 shadow-2xs">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              Pending
+            </span>
+          )}
+          {isRejected && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200/80 shadow-2xs">
+              <XCircle className="w-3.5 h-3.5 text-rose-600" />
+              Rejected
+            </span>
+          )}
+        </td>
+
+        {/* Actions & Chevron Details */}
+        <td className="px-5 py-4 text-right">
+          <div className="flex items-center justify-end gap-2">
+            {isPending && (
+              <div
+                className="flex items-center gap-1.5 mr-2"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => onUpdateStatus(leave._id || leave.id, "approved")}
+                  title="Approve Leave"
+                  className="w-7 h-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-600 border border-emerald-200/70 flex items-center justify-center transition shadow-2xs cursor-pointer"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateStatus(leave._id || leave.id, "rejected")}
+                  title="Reject Leave"
+                  className="w-7 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200/70 flex items-center justify-center transition shadow-2xs cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+            <div
+              className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors ${
+                isOpen ? "bg-sky-100 text-[#018ffc]" : "bg-slate-50 text-slate-400 group-hover:text-slate-600"
+              }`}
+            >
+              <ChevronDown
+                className={`w-4 h-4 transition-transform duration-200 ${
+                  isOpen ? "rotate-180" : ""
+                }`}
+              />
+            </div>
+          </div>
         </td>
       </tr>
+
+      {/* Expandable Details Drawer */}
       <AnimatePresence>
         {isOpen && (
           <tr>
@@ -131,51 +247,62 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: "auto", opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.25, ease: "easeInOut" }}
-                className="bg-slate-100/60 border-b border-slate-200"
+                transition={{ duration: 0.2, ease: "easeInOut" }}
+                className="bg-slate-50/70 border-b border-slate-200/80 p-5 space-y-4"
               >
-                <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <DetailCard
-                    icon={MessageSquare}
-                    label="Reason"
-                    value={leave.reason}
-                  />
-                  <DetailCard
-                    icon={Tag}
-                    label="Comment"
-                    value={leave.comment}
-                  />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Reason Card */}
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-2xs">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wide">
+                      <MessageSquare className="w-4 h-4 text-[#018ffc]" />
+                      <span>Employee Reason</span>
+                    </div>
+                    <p className="text-sm text-slate-800 leading-relaxed font-medium">
+                      {leave.reason || "No explicit reason provided."}
+                    </p>
+                  </div>
 
-                  {/* Supporting Document Section */}
-                  <div className="md:col-span-2 p-3 bg-white rounded-lg border border-slate-200/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  {/* Comment / Note Card */}
+                  <div className="bg-white p-4 rounded-2xl border border-slate-200/70 shadow-2xs">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wide">
+                      <Tag className="w-4 h-4 text-amber-500" />
+                      <span>Admin Reviewer Note</span>
+                    </div>
+                    <p className="text-sm text-slate-700 leading-relaxed">
+                      {leave.comment || "No reviewer comments attached."}
+                    </p>
+                  </div>
+
+                  {/* Supporting Document Banner */}
+                  <div className="md:col-span-2 bg-white p-4 rounded-2xl border border-slate-200/70 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
                       <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                           hasRealDoc
-                            ? "bg-indigo-50 text-indigo-600"
+                            ? "bg-sky-50 text-[#018ffc] border border-sky-100"
                             : isPlaceholder
-                            ? "bg-amber-50 text-amber-600"
+                            ? "bg-amber-50 text-amber-600 border border-amber-100"
                             : "bg-slate-100 text-slate-400"
                         }`}
                       >
-                        <FileText size={18} />
+                        <FileText className="w-5 h-5" />
                       </div>
                       <div>
-                        <p className="text-xs font-semibold text-slate-700">
-                          Supporting Document
+                        <p className="text-xs font-bold text-slate-800">
+                          Supporting Medical / Emergency Document
                         </p>
                         {hasRealDoc ? (
                           <p className="text-xs text-emerald-600 font-medium">
-                            Uploaded & available in persistent cloud storage
+                            Verified persistent attachment in cloud vault
                           </p>
                         ) : isPlaceholder ? (
                           <p className="text-xs text-amber-600 font-medium flex items-center gap-1">
-                            <AlertTriangle size={12} />
-                            Placeholder URL — physical file not uploaded to cloud storage
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            Placeholder reference from initial seeding
                           </p>
                         ) : (
-                          <p className="text-xs text-slate-400">
-                            No document uploaded for this request
+                          <p className="text-xs text-slate-400 font-normal">
+                            No external file attached to this application
                           </p>
                         )}
                       </div>
@@ -187,16 +314,16 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
                           type="button"
                           onClick={handleViewDocument}
                           disabled={loadingDoc}
-                          className="flex items-center gap-1.5 px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition shadow-2xs disabled:opacity-60 cursor-pointer"
+                          className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white text-xs font-bold rounded-xl transition shadow-xs disabled:opacity-60 cursor-pointer"
                         >
                           {loadingDoc ? (
                             <>
                               <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                              <span>Loading...</span>
+                              <span>Opening...</span>
                             </>
                           ) : (
                             <>
-                              <ExternalLink size={14} />
+                              <ExternalLink className="w-3.5 h-3.5" />
                               <span>View Document</span>
                             </>
                           )}
@@ -205,37 +332,38 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
                         <button
                           type="button"
                           onClick={handleViewDocument}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-100 text-amber-800 hover:bg-amber-200 text-xs font-semibold rounded-lg transition cursor-pointer"
+                          className="flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200/80 text-xs font-semibold rounded-xl transition cursor-pointer"
                         >
-                          <AlertTriangle size={14} />
-                          <span>Placeholder Link</span>
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>Inspect Seed URL</span>
                         </button>
                       ) : (
-                        <span className="text-xs text-slate-400 italic px-2 py-1 bg-slate-100 rounded-md">
-                          No document uploaded
+                        <span className="text-xs text-slate-400 italic px-3 py-1 bg-slate-100 rounded-lg">
+                          No file provided
                         </span>
                       )}
                     </div>
                   </div>
                 </div>
 
-                {leave.status === "pending" && (
-                  <div className="p-4 pt-0 flex justify-end gap-3">
+                {/* Bottom Decision Row for Pending Leaves */}
+                {isPending && (
+                  <div className="flex items-center justify-end gap-3 pt-2">
                     <button
                       type="button"
-                      onClick={() => onUpdateStatus(leave._id, "approved")}
-                      className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white text-sm font-semibold rounded-lg hover:bg-emerald-700 transition shadow-2xs cursor-pointer"
+                      onClick={() => onUpdateStatus(leave._id || leave.id, "approved")}
+                      className="flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-98"
                     >
-                      <Check size={16} />
-                      Approve
+                      <Check className="w-4 h-4" />
+                      <span>Approve Leave Application</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => onUpdateStatus(leave._id, "rejected")}
-                      className="flex items-center gap-2 px-4 py-2 bg-red-600 text-white text-sm font-semibold rounded-lg hover:bg-red-700 transition shadow-2xs cursor-pointer"
+                      onClick={() => onUpdateStatus(leave._id || leave.id, "rejected")}
+                      className="flex items-center gap-2 px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer active:scale-98"
                     >
-                      <X size={16} />
-                      Reject
+                      <X className="w-4 h-4" />
+                      <span>Reject Application</span>
                     </button>
                   </div>
                 )}

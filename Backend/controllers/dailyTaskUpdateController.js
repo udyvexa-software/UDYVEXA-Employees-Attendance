@@ -69,9 +69,18 @@ export const createDailyUpdate = async (req, res) => {
       supremeAdminId = DEFAULT_SUPREME_ID;
     }
 
+    const parsedDate = date ? new Date(date) : new Date();
+    if (isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ message: "Invalid date format" });
+    }
+
     const taskText = taskDetails || summary || "";
+    const resolvedAssignedBy =
+      assignedBy && String(assignedBy).trim()
+        ? String(assignedBy).trim()
+        : DEFAULT_SUPREME_NAME;
     const payloadSummary = JSON.stringify({
-      assignedBy: DEFAULT_SUPREME_NAME,
+      assignedBy: resolvedAssignedBy,
       assignedById: supremeAdminId,
       taskDetails: taskText,
       comments: comments || "",
@@ -83,7 +92,7 @@ export const createDailyUpdate = async (req, res) => {
         {
           user_id: adminId,
           summary: payloadSummary,
-          date: date ? new Date(date).toISOString() : new Date().toISOString(),
+          date: parsedDate.toISOString(),
         },
       ])
       .select("*, admin:admins(id, name)")
@@ -253,8 +262,11 @@ export const deleteDailyUpdate = async (req, res) => {
       query = query.eq("user_id", adminId);
     }
 
-    const { error } = await query;
+    const { data: deleted, error } = await query.select("id").maybeSingle();
     if (error) throw error;
+    if (!deleted) {
+      return res.status(404).json({ message: "Daily update not found or not authorized" });
+    }
 
     res.json({ message: "Daily update deleted successfully" });
   } catch (error) {

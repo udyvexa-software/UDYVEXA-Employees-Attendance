@@ -2,6 +2,57 @@ import { supabase } from "../config/supabaseClient.js";
 
 const userChannels = new Map();
 
+const broadcastToChannel = async (channelName, eventName, payload) => {
+  try {
+    let channel = userChannels.get(channelName);
+
+    if (!channel) {
+      channel = supabase.channel(channelName, {
+        config: { broadcast: { self: true } },
+      });
+      userChannels.set(channelName, channel);
+
+      await new Promise((resolve) => {
+        let finished = false;
+        channel.subscribe(async (status) => {
+          if (status === "SUBSCRIBED" && !finished) {
+            finished = true;
+            try {
+              await channel.send({
+                type: "broadcast",
+                event: eventName,
+                payload,
+              });
+            } catch (e) {
+              console.error(`[REALTIME] Send error on ${channelName}:`, e);
+            }
+            resolve();
+          } else if ((status === "CHANNEL_ERROR" || status === "TIMED_OUT") && !finished) {
+            finished = true;
+            resolve();
+          }
+        });
+
+        // Guard against indefinite hang if subscription is slow
+        setTimeout(() => {
+          if (!finished) {
+            finished = true;
+            resolve();
+          }
+        }, 1500);
+      });
+    } else {
+      await channel.send({
+        type: "broadcast",
+        event: eventName,
+        payload,
+      });
+    }
+  } catch (err) {
+    console.error(`[REALTIME] Failed to send realtime event to channel ${channelName}:`, err);
+  }
+};
+
 /**
  * Broadcasts a real-time event to a specific user's private channel.
  * @param {string} userId - The target admin or employee ID.
@@ -24,55 +75,23 @@ export const sendRealtimeUserEvent = async (userId, eventName, payload) => {
   }
 
   for (const channelName of channelNames) {
-    try {
-      let channel = userChannels.get(channelName);
-
-      if (!channel) {
-        channel = supabase.channel(channelName, {
-          config: { broadcast: { self: true } },
-        });
-        userChannels.set(channelName, channel);
-        
-        await new Promise((resolve) => {
-          let finished = false;
-          channel.subscribe(async (status) => {
-            if (status === "SUBSCRIBED" && !finished) {
-              finished = true;
-              try {
-                await channel.send({
-                  type: "broadcast",
-                  event: eventName,
-                  payload,
-                });
-              } catch (e) {
-                console.error(`[REALTIME] Send error on ${channelName}:`, e);
-              }
-              resolve();
-            } else if ((status === "CHANNEL_ERROR" || status === "TIMED_OUT") && !finished) {
-              finished = true;
-              resolve();
-            }
-          });
-
-          // Guard against indefinite hang if subscription is slow
-          setTimeout(() => {
-            if (!finished) {
-              finished = true;
-              resolve();
-            }
-          }, 1500);
-        });
-      } else {
-        await channel.send({
-          type: "broadcast",
-          event: eventName,
-          payload,
-        });
-      }
-    } catch (err) {
-      console.error(`[REALTIME] Failed to send realtime event to channel ${channelName}:`, err);
-    }
+    await broadcastToChannel(channelName, eventName, payload);
   }
+};
+
+/**
+ * Broadcasts real-time Security & Roles events (ROLE_EVENT / ADMIN_EVENT)
+ * to active Security & Roles subscribers.
+ */
+export const emitSecurityRealtimeEvent = async ({ eventName, type, record = null, id = null }) => {
+  const payload = {
+    type,
+    record,
+    id: id || record?.id || record?._id || null,
+    timestamp: new Date().toISOString(),
+  };
+
+  await broadcastToChannel("security-realtime", eventName, payload);
 };
 
 /**

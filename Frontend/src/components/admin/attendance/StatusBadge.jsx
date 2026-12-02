@@ -1,21 +1,22 @@
 import React from "react";
 
 const COLORS = {
-  Present: "bg-green-100 text-green-700",
-  Leave: "bg-red-100 text-red-700",
-  Late: "bg-yellow-100 text-yellow-700",
-  Early: "bg-orange-100 text-orange-700",
-  Absent: "bg-slate-200 text-slate-600",
+  Present: "bg-emerald-100 text-emerald-800 border border-emerald-200/50",
+  Leave: "bg-sky-100 text-[#018ffc] border border-sky-200/50",
+  Late: "bg-amber-100 text-amber-800 border border-amber-200/50",
+  Early: "bg-orange-100 text-orange-800 border border-orange-200/50",
+  Absent: "bg-rose-100 text-rose-800 border border-rose-200/50",
 };
 
 export default function StatusBadge({ status }) {
+  const normStatus = status || "Present";
   return (
     <span
-      className={`px-2 py-[3px] rounded-full text-xs font-medium ${
-        COLORS[status] || "bg-slate-100 text-slate-600"
+      className={`inline-flex items-center px-3 py-0.5 rounded-full text-xs font-semibold shadow-2xs ${
+        COLORS[normStatus] || "bg-slate-100 text-slate-700 border border-slate-200/60"
       }`}
     >
-      {status || "—"}
+      {normStatus}
     </span>
   );
 }

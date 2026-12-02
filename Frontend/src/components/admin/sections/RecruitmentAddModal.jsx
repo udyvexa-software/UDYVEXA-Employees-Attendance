@@ -59,13 +59,24 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Resume file size must be 5 MB or less.");
+      setResumeFile(null);
+      setResumeData("");
+      return;
+    }
+    setError("");
     setResumeFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       const result = reader.result || "";
       const base64 = String(result).split(",")[1] || "";
       setResumeData(base64);
+    };
+    reader.onerror = () => {
+      setError("Failed to read selected resume file.");
     };
     reader.readAsDataURL(file);
   };
@@ -120,7 +131,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
       setResumeFile(null);
       setResumeData("");
     } catch (err) {
-      setError("Failed to save recruitment");
+      setError(err.response?.data?.message || "Failed to save recruitment");
     } finally {
       setSubmitting(false);
     }
@@ -154,8 +165,8 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-slate-50/70 p-5 rounded-xl border border-slate-200/80 space-y-4">
-              <h3 className="text-xs font-semibold text-indigo-700 uppercase tracking-wider flex items-center gap-2 border-b border-slate-200/60 pb-2">
-                <User className="w-4 h-4 text-indigo-500" /> Personal Details
+              <h3 className="text-xs font-semibold text-[#018ffc] uppercase tracking-wider flex items-center gap-2 border-b border-slate-200/60 pb-2">
+                <User className="w-4 h-4 text-[#018ffc]" /> Personal Details
               </h3>
               <div className="space-y-3">
                 <div>
@@ -297,10 +308,10 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                     type="file"
                     accept=".pdf,.doc,.docx"
                     onChange={handleFileChange}
-                    className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 border border-slate-300 rounded-lg bg-white cursor-pointer"
+                    className="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-[#018ffc] hover:file:bg-blue-100 border border-slate-300 rounded-lg bg-white cursor-pointer"
                   />
                   {resumeFile && (
-                    <p className="text-xs text-indigo-600 font-medium mt-1">
+                    <p className="text-xs text-[#018ffc] font-medium mt-1">
                       Selected: {resumeFile.name}
                     </p>
                   )}
@@ -322,7 +333,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
             type="button"
             onClick={handleSubmit}
             disabled={submitting}
-            className="px-5 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5"
+            className="px-5 py-2 bg-gradient-to-r from-[#018ffc] to-[#0066cc] text-white rounded-xl text-sm font-semibold hover:shadow-lg hover:shadow-blue-500/25 transition-all shadow-xs disabled:opacity-50 flex items-center gap-1.5"
           >
             <Check className="w-4 h-4" /> {submitting ? "Saving..." : "Save Recruitment"}
           </button>

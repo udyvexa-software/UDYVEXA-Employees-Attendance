@@ -3,30 +3,45 @@ import { generateExcel } from "../utils/excelExportHelper.js";
 
 const formatCollaboration = (c) => {
   if (!c) return null;
+  const details = c.details && typeof c.details === "object" ? c.details : {};
+  const partnerName = c.partner_name || c.partnerName || details.name || "";
+  const collaborationType = details.collaborationType || c.type || "";
   return {
+    ...details,
     _id: c.id,
     id: c.id,
-    partnerName: c.partner_name || c.partnerName || "",
-    type: c.type || "",
-    details: c.details || {},
+    name: details.name || partnerName,
+    partnerName,
+    type: c.type || collaborationType,
+    collaborationType,
+    details,
     createdAt: c.created_at || c.createdAt,
     updatedAt: c.updated_at || c.updatedAt,
-    ...c.details,
   };
 };
 
 export const createCollaboration = async (req, res) => {
   try {
     const payload = req.body || {};
-    const { partnerName, partner_name, type, ...rest } = payload;
+    const { partnerName, partner_name, name, type, collaborationType, ...rest } = payload;
+    const resolvedName = String(partnerName || partner_name || name || "").trim();
+    const resolvedType = String(type || collaborationType || "").trim();
+
+    if (!resolvedName) {
+      return res.status(400).json({ message: "Partner or contact name is required" });
+    }
+
+    const safeDetails = { ...rest, name: resolvedName, collaborationType: resolvedType };
+    delete safeDetails._id;
+    delete safeDetails.id;
 
     const { data: created, error } = await supabase
       .from("collaborations")
       .insert([
         {
-          partner_name: partnerName || partner_name || "Partner",
-          type: type || "",
-          details: rest,
+          partner_name: resolvedName,
+          type: resolvedType,
+          details: safeDetails,
         },
       ])
       .select()
@@ -63,8 +78,31 @@ export const exportCollaborationsToExcel = async (req, res) => {
     if (error) throw error;
 
     const formatted = (collaborations || []).map(formatCollaboration);
-    const headers = ["id", "partnerName", "type", "createdAt"];
-    const buffer = await generateExcel("Collaborations", headers, formatted);
+    const exportRows = formatted.map((c) => ({
+      ID: c.id,
+      Name: c.name || c.partnerName || "",
+      Designation: c.designation || "",
+      "Company/Org": c.company || c.organization || "",
+      "Collaboration Type": c.collaborationType || c.type || "",
+      Email: c.email || "",
+      Mobile: c.mobile || "",
+      Address: c.address || "",
+      Message: c.message || "",
+      "Submitted At": c.createdAt || "",
+    }));
+    const headers = [
+      "ID",
+      "Name",
+      "Designation",
+      "Company/Org",
+      "Collaboration Type",
+      "Email",
+      "Mobile",
+      "Address",
+      "Message",
+      "Submitted At",
+    ];
+    const buffer = await generateExcel("Collaborations", headers, exportRows);
 
     res.setHeader("Content-Disposition", 'attachment; filename="collaborations.xlsx"');
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

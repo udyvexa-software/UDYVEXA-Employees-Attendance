@@ -73,10 +73,23 @@ export const applyForLeave = async (req, res) => {
       return res.status(401).json({ message: "User not authenticated" });
     }
 
+    if (req.admin?.role === "Supreme") {
+      return res.status(403).json({
+        message: "Forbidden: Super Admin cannot submit personal leave requests.",
+      });
+    }
+
     if (!leaveType || !startDate || !reason) {
       return res.status(400).json({
         message:
           "Please provide all required fields (leaveType, startDate, reason)",
+      });
+    }
+
+    const normalizedLeaveType = String(leaveType).trim().toLowerCase();
+    if (!["scheduled", "emergency"].includes(normalizedLeaveType)) {
+      return res.status(400).json({
+        message: "Invalid leaveType. Must be 'scheduled' or 'emergency'.",
       });
     }
 
@@ -103,8 +116,16 @@ export const applyForLeave = async (req, res) => {
       });
     }
 
-    // Emergency Leave validation: 1 or 2 days duration only, within today or next 2 days
-    if (String(leaveType).toLowerCase() === "emergency") {
+    const getISTTodayStr = () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+
+    // Emergency Leave validation: 1 or 2 days duration only, within today or next 2 days (IST)
+    if (normalizedLeaveType === "emergency") {
       const [startYear, startMonth, startDay] = cleanStartDate.split("-").map(Number);
       const [endYear, endMonth, endDay] = cleanEndDate.split("-").map(Number);
 
@@ -124,21 +145,33 @@ export const applyForLeave = async (req, res) => {
         });
       }
 
-      // Allowed date range: today or next 2 days (Today, Tomorrow, Day after tomorrow)
-      const now = new Date();
-      const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-      const maxAllowedUtc = todayUtc + 2 * 24 * 60 * 60 * 1000;
-      const minAllowedUtc = todayUtc - 14 * 60 * 60 * 1000; // timezone cushion
+      // Allowed date range: today or next 2 days in IST (Today, Tomorrow, Day after tomorrow)
+      const istTodayStr = getISTTodayStr();
+      const [ty, tm, td] = istTodayStr.split("-").map(Number);
+      const maxAllowedDate = new Date(Date.UTC(ty, tm - 1, td + 2));
+      const maxAllowedStr = toCalendarDateString(maxAllowedDate);
 
-      if (startUtc < minAllowedUtc || startUtc > maxAllowedUtc) {
+      if (cleanStartDate < istTodayStr || cleanStartDate > maxAllowedStr) {
         return res.status(400).json({
           message: "Emergency leave can be requested for today or the next 2 days only.",
         });
       }
 
-      if (endUtc > maxAllowedUtc) {
+      if (cleanEndDate > maxAllowedStr) {
         return res.status(400).json({
           message: "Emergency leave End Date cannot exceed the day after tomorrow.",
+        });
+      }
+    } else if (normalizedLeaveType === "scheduled") {
+      // Scheduled leave requires at least 7 days advance notice (IST calendar date)
+      const istTodayStr = getISTTodayStr();
+      const [ty, tm, td] = istTodayStr.split("-").map(Number);
+      const minScheduledDate = new Date(Date.UTC(ty, tm - 1, td + 7));
+      const minScheduledStr = toCalendarDateString(minScheduledDate);
+
+      if (cleanStartDate < minScheduledStr) {
+        return res.status(400).json({
+          message: `Scheduled leave must be requested at least 7 days in advance (earliest: ${minScheduledStr}).`,
         });
       }
     }
@@ -183,6 +216,57 @@ export const applyForLeave = async (req, res) => {
           });
         }
       }
+
+      // Annual balance enforcement (12 scheduled, 12 emergency, 24 total per calendar year)
+      const targetYear = cleanStartDate.slice(0, 4);
+      const requestedDays =
+        Math.round(
+          (Date.parse(`${cleanEndDate}T00:00:00Z`) - Date.parse(`${cleanStartDate}T00:00:00Z`)) /
+            (1000 * 60 * 60 * 24)
+        ) + 1;
+
+      const countDays = (sStr, eStr) => {
+        const diff =
+          Math.round(
+            (Date.parse(`${eStr}T00:00:00Z`) - Date.parse(`${sStr}T00:00:00Z`)) /
+              (1000 * 60 * 60 * 24)
+          ) + 1;
+        return diff > 0 ? diff : 1;
+      };
+
+      let usedScheduled = 0;
+      let usedEmergency = 0;
+      for (const existing of existingActiveLeaves) {
+        if (existing.status !== "approved") continue;
+        const existStart = toCalendarDateString(existing.start_date);
+        const existEnd = toCalendarDateString(existing.end_date) || existStart;
+        if (existStart.slice(0, 4) !== targetYear) continue;
+        const days = countDays(existStart, existEnd);
+        if (String(existing.leave_type).toLowerCase() === "emergency") {
+          usedEmergency += days;
+        } else {
+          usedScheduled += days;
+        }
+      }
+
+      if (normalizedLeaveType === "emergency" && usedEmergency + requestedDays > 12) {
+        const remaining = Math.max(0, 12 - usedEmergency);
+        return res.status(400).json({
+          message: `Insufficient emergency leave balance for ${targetYear}. Remaining: ${remaining} day(s), Requested: ${requestedDays} day(s).`,
+        });
+      }
+      if (normalizedLeaveType === "scheduled" && usedScheduled + requestedDays > 12) {
+        const remaining = Math.max(0, 12 - usedScheduled);
+        return res.status(400).json({
+          message: `Insufficient scheduled leave balance for ${targetYear}. Remaining: ${remaining} day(s), Requested: ${requestedDays} day(s).`,
+        });
+      }
+      if (usedEmergency + usedScheduled + requestedDays > 24) {
+        const remaining = Math.max(0, 24 - (usedEmergency + usedScheduled));
+        return res.status(400).json({
+          message: `Insufficient total annual leave balance for ${targetYear}. Remaining: ${remaining} day(s).`,
+        });
+      }
     }
 
     let documentUrl = "";
@@ -210,7 +294,7 @@ export const applyForLeave = async (req, res) => {
       .insert([
         {
           user_id: userId,
-          leave_type: String(leaveType),
+          leave_type: normalizedLeaveType,
           start_date: cleanStartDate,
           end_date: cleanEndDate,
           reason: String(reason),
@@ -254,7 +338,7 @@ export const applyForLeave = async (req, res) => {
             type: "leave_request",
             sender: userId,
             recipient: approver.id,
-            targetTab: "attendance",
+            targetTab: "leave-management",
             targetId: created.id,
           });
         }
@@ -291,17 +375,16 @@ export const getLeaveHistory = async (req, res) => {
   }
 };
 
-// @desc    Get all leave requests (for supreme admin or authorized users)
+// @desc    Get all leave requests (Supreme Admin only)
 // @route   GET /api/leaves/all
 // @access  Private/Supreme
 export const getAllLeaveRequests = async (req, res) => {
   const isSupreme = req.admin?.role === "Supreme";
-  const hasAttendancePerm = Boolean(req.admin?.permissions?.attendance);
 
-  if (!isSupreme && !hasAttendancePerm) {
+  if (!isSupreme) {
     return res
       .status(403)
-      .json({ message: "Forbidden: Supreme admin or attendance access required" });
+      .json({ message: "Forbidden: Supreme admin access required" });
   }
 
   try {
@@ -322,22 +405,36 @@ export const getAllLeaveRequests = async (req, res) => {
 // @access  Private/Supreme
 export const updateLeaveStatus = async (req, res) => {
   const isSupreme = req.admin?.role === "Supreme";
-  const hasAttendancePerm = Boolean(req.admin?.permissions?.attendance);
 
-  if (!isSupreme && !hasAttendancePerm) {
+  if (!isSupreme) {
     return res
       .status(403)
-      .json({ message: "Forbidden: Supreme admin or attendance access required" });
+      .json({ message: "Forbidden: Supreme admin access required" });
   }
 
-  const { status } = req.body;
+  const { status } = req.body || {};
   const leaveId = req.params.id;
+  const adminId = req.admin?.id || req.admin?._id;
 
   if (!status || !["approved", "rejected"].includes(status)) {
     return res.status(400).json({ message: "Invalid status" });
   }
 
   try {
+    const { data: existingLeave, error: fetchErr } = await supabase
+      .from("leaves")
+      .select("*")
+      .eq("id", leaveId)
+      .single();
+
+    if (fetchErr || !existingLeave) {
+      return res.status(404).json({ message: "Leave not found" });
+    }
+
+    if (String(existingLeave.user_id) === String(adminId)) {
+      return res.status(403).json({ message: "Forbidden: Cannot approve or reject your own leave request." });
+    }
+
     const { data: updated, error } = await supabase
       .from("leaves")
       .update({ status, updated_at: new Date().toISOString() })
@@ -365,7 +462,7 @@ export const updateLeaveStatus = async (req, res) => {
           type: `leave_${status}`,
           sender: adminId,
           recipient: employeeId,
-          targetTab: "attendance",
+          targetTab: "leave-management",
           targetId: updated.id,
         });
       }
@@ -495,7 +592,6 @@ export const getLeaveDocumentUrl = async (req, res) => {
   const leaveId = req.params.id;
   const userId = req.admin?.id || req.admin?._id;
   const userRole = req.admin?.role;
-  const hasAttendancePerm = Boolean(req.admin?.permissions?.attendance);
 
   try {
     const { data: leave, error: fetchError } = await supabase
@@ -508,10 +604,10 @@ export const getLeaveDocumentUrl = async (req, res) => {
       return res.status(404).json({ message: "Leave request not found." });
     }
 
-    // Authorization: User must be owner, Supreme Admin, or have attendance permission
+    // Authorization: User must be owner or Supreme Admin
     const isOwner = String(leave.user_id) === String(userId);
     const isSupreme = userRole === "Supreme";
-    if (!isOwner && !isSupreme && !hasAttendancePerm) {
+    if (!isOwner && !isSupreme) {
       return res.status(403).json({
         message: "Unauthorized: You do not have permission to view this document.",
       });
@@ -576,7 +672,6 @@ export const streamLeaveDocument = async (req, res) => {
   const leaveId = req.params.id;
   const userId = req.admin?.id || req.admin?._id;
   const userRole = req.admin?.role;
-  const hasAttendancePerm = Boolean(req.admin?.permissions?.attendance);
 
   try {
     const { data: leave, error: fetchError } = await supabase
@@ -591,7 +686,7 @@ export const streamLeaveDocument = async (req, res) => {
 
     const isOwner = String(leave.user_id) === String(userId);
     const isSupreme = userRole === "Supreme";
-    if (!isOwner && !isSupreme && !hasAttendancePerm) {
+    if (!isOwner && !isSupreme) {
       return res.status(403).send("Unauthorized to view this document");
     }
 

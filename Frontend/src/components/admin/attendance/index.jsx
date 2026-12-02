@@ -39,6 +39,9 @@ export default function AttendanceSection({
     if (role === "Supreme") {
       fetchStaffList();
       fetchAllLeaves();
+      const onLeaveUpdated = () => fetchAllLeaves();
+      window.addEventListener("leaveStatusUpdated", onLeaveUpdated);
+      return () => window.removeEventListener("leaveStatusUpdated", onLeaveUpdated);
     } else {
       fetchMyAttendance();
     }
@@ -51,7 +54,6 @@ export default function AttendanceSection({
         <ToastContainer>
           <SupremeView
             leaves={leaves}
-            fetchAllLeaves={fetchAllLeaves}
             pendingLeavesCount={pendingLeavesCount}
             staffList={data.staffList}
             report={data.report}

@@ -6,7 +6,16 @@ import { supabase } from "../config/supabaseClient.js";
 
 dotenv.config();
 
-const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret_key_aspirenext";
+const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("CRITICAL: JWT_SECRET environment variable is not configured.");
+    }
+    return "dev_only_fallback_secret_key_change_in_prod";
+  }
+  return secret;
+};
 
 // Helper to format admin response with both _id and id for compatibility
 const formatAdminRecord = (admin) => {
@@ -55,7 +64,12 @@ export const login = async (req, res) => {
 
     if (error || !admin) {
       console.warn(`❌ Login failed: Admin not found (${email})`);
-      return res.status(404).json({ message: "Admin not found" });
+      return res.status(401).json({ message: "Invalid credentials" });
+    }
+
+    if (admin.status && String(admin.status).toLowerCase() !== "active") {
+      console.warn(`❌ Login blocked for inactive account: ${email}`);
+      return res.status(403).json({ message: "Account is inactive. Please contact an administrator." });
     }
 
     const match = await bcrypt.compare(password, admin.password_hash || admin.passwordHash || "");
@@ -72,7 +86,7 @@ export const login = async (req, res) => {
         role: admin.role,
         permissions: admin.permissions || {},
       },
-      JWT_SECRET,
+      getJwtSecret(),
       { expiresIn: "12h" }
     );
 
@@ -89,12 +103,16 @@ export const login = async (req, res) => {
 // 🔒 Verify Token Middleware
 export const verifyAuth = async (req, res, next) => {
   try {
-    const authHeader = req.get("authorization") || req.cookies?.admin_token;
-    const token =
-      req.cookies?.admin_token ||
-      (authHeader && authHeader.startsWith("Bearer ")
-        ? authHeader.split(" ")[1]
-        : authHeader);
+    const authHeader = req.get("authorization");
+    const rawHeaderToken =
+      authHeader && authHeader.startsWith("Bearer ")
+        ? authHeader.slice(7).trim()
+        : authHeader?.trim();
+    const headerToken =
+      rawHeaderToken && rawHeaderToken !== "undefined" && rawHeaderToken !== "null"
+        ? rawHeaderToken
+        : null;
+    const token = req.cookies?.admin_token || headerToken;
 
     if (!token) {
       return res.status(401).json({ message: "No token provided" });
@@ -102,10 +120,10 @@ export const verifyAuth = async (req, res, next) => {
 
     let decoded;
     try {
-      decoded = jwt.verify(token, JWT_SECRET);
+      decoded = jwt.verify(token, getJwtSecret());
     } catch (err) {
-      console.warn("❌ Authentication failed: Invalid token");
-      return res.status(403).json({ message: "Invalid token" });
+      console.warn("❌ Authentication failed: Invalid or expired token");
+      return res.status(401).json({ message: "Invalid or expired token" });
     }
 
     const { data: admin, error } = await supabase
@@ -116,7 +134,12 @@ export const verifyAuth = async (req, res, next) => {
 
     if (error || !admin) {
       console.warn("❌ Authentication failed: Admin not found in Supabase");
-      return res.status(404).json({ message: "Admin not found" });
+      return res.status(401).json({ message: "Session invalid: Admin not found" });
+    }
+
+    if (admin.status && String(admin.status).toLowerCase() !== "active") {
+      console.warn("❌ Authentication blocked: Admin account inactive");
+      return res.status(401).json({ message: "Account is inactive" });
     }
 
     req.admin = formatAdminRecord(admin);
@@ -143,10 +166,26 @@ export const logout = (req, res) => {
   res.json({ message: "Logout successful" });
 };
 
-// 🏗️ Create Supreme Admin
+// 🏗️ Create Supreme Admin (bootstrap only when no Supreme admin exists)
 export const createSupremeAdmin = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { data: existingSupreme, error: checkErr } = await supabase
+      .from("admins")
+      .select("id")
+      .eq("role", "Supreme")
+      .limit(1);
+
+    if (checkErr) {
+      return res.status(500).json({ message: "Failed to verify existing Supreme admins" });
+    }
+
+    if (existingSupreme && existingSupreme.length > 0) {
+      return res.status(403).json({
+        message: "Forbidden: Supreme Admin bootstrap is disabled because a Supreme Admin already exists.",
+      });
+    }
+
+    const { name, email, password } = req.body || {};
 
     if (!name || !email || !password)
       return res
@@ -157,10 +196,10 @@ export const createSupremeAdmin = async (req, res) => {
       .from("admins")
       .select("id")
       .ilike("email", email.trim())
-      .single();
+      .maybeSingle();
 
     if (existing)
-      return res.status(400).json({ message: "Supreme admin already exists" });
+      return res.status(400).json({ message: "Admin with this email already exists" });
 
     const passwordHash = await bcrypt.hash(password, 10);
 
@@ -172,6 +211,16 @@ export const createSupremeAdmin = async (req, res) => {
           email: email.trim().toLowerCase(),
           password_hash: passwordHash,
           role: "Supreme",
+          permissions: {
+            attendance: true,
+            "leave-management": true,
+            tasks: true,
+            payroll: true,
+            recruitments: true,
+            collaborations: true,
+            security: true,
+            mouUploads: true,
+          },
         },
       ])
       .select()

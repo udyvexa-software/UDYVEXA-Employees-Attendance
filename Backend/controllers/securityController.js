@@ -1,6 +1,7 @@
 // controllers/securityController.js
 import bcrypt from "bcrypt";
 import { supabase } from "../config/supabaseClient.js";
+import { emitSecurityRealtimeEvent } from "../services/realtimeService.js";
 
 const formatAdminRecord = (admin) => {
   if (!admin) return null;
@@ -38,7 +39,7 @@ export const addAdmin = async (req, res) => {
       .from("admins")
       .select("id")
       .ilike("email", email.trim())
-      .single();
+      .maybeSingle();
 
     if (existing) {
       return res.status(409).json({ message: "Email already exists" });
@@ -65,16 +66,27 @@ export const addAdmin = async (req, res) => {
       return res.status(500).json({ message: "Failed to create admin", error: error.message });
     }
 
-    res.json({ message: "✅ Admin added successfully", admin: formatAdminRecord(created) });
+    const formatted = formatAdminRecord(created);
+    emitSecurityRealtimeEvent({
+      eventName: "ADMIN_EVENT",
+      type: "ADMIN_CREATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime security addAdmin emit failed:", e));
+
+    res.json({ message: "✅ Admin added successfully", admin: formatted });
   } catch (err) {
     console.error("Add admin error:", err);
     res.status(500).json({ message: "Failed to create admin", error: err.message });
   }
 };
 
-// 📋 Get all admins (for Supreme view)
+// 📋 Get all admins (for Supreme or Security-permitted view)
 export const getAllAdmins = async (req, res) => {
   try {
+    if (req.admin?.role !== "Supreme" && !req.admin?.permissions?.security) {
+      return res.status(403).json({ message: "Forbidden: Security access required" });
+    }
+
     const { data: admins, error } = await supabase
       .from("admins")
       .select("*")
@@ -107,13 +119,20 @@ export const updateAdminPermissions = async (req, res) => {
       .update({ permissions, updated_at: new Date().toISOString() })
       .eq("id", id)
       .select()
-      .single();
+      .maybeSingle();
 
     if (error || !admin) {
       return res.status(404).json({ message: "Admin not found or update failed" });
     }
 
-    res.json({ message: "✅ Permissions updated", admin: formatAdminRecord(admin) });
+    const formatted = formatAdminRecord(admin);
+    emitSecurityRealtimeEvent({
+      eventName: "ADMIN_EVENT",
+      type: "ADMIN_UPDATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime security update emit failed:", e));
+
+    res.json({ message: "✅ Permissions updated", admin: formatted });
   } catch (err) {
     res.status(500).json({ message: "Update failed", error: err.message });
   }
@@ -127,12 +146,31 @@ export const deleteAdmin = async (req, res) => {
     }
 
     const { id } = req.params;
-    const { error } = await supabase.from("admins").delete().eq("id", id);
+    if (String(id) === String(req.admin?.id)) {
+      return res.status(400).json({ message: "You cannot delete your own active account" });
+    }
+
+    const { data: deleted, error } = await supabase
+      .from("admins")
+      .delete()
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+
     if (error) {
       return res.status(500).json({ message: "Delete failed", error: error.message });
     }
+    if (!deleted) {
+      return res.status(404).json({ message: "Admin not found" });
+    }
 
-    res.json({ message: "Admin deleted successfully" });
+    emitSecurityRealtimeEvent({
+      eventName: "ADMIN_EVENT",
+      type: "ADMIN_DELETED",
+      id: deleted.id,
+    }).catch((e) => console.error("Realtime security delete emit failed:", e));
+
+    res.json({ message: "Admin deleted successfully", id: deleted.id });
   } catch (err) {
     res.status(500).json({ message: "Delete failed", error: err.message });
   }

@@ -53,12 +53,17 @@ export const createHoliday = async (req, res) => {
   }
 
   try {
+    const parsedHolidayDate = new Date(date);
+    if (isNaN(parsedHolidayDate.getTime())) {
+      return res.status(400).json({ message: "Invalid holiday date format" });
+    }
+
     const { data: created, error } = await supabase
       .from("holidays")
       .insert([
         {
           title: title.trim(),
-          date: new Date(date).toISOString(),
+          date: parsedHolidayDate.toISOString(),
         },
       ])
       .select()
@@ -68,6 +73,14 @@ export const createHoliday = async (req, res) => {
       return res.status(500).json({ message: "Error creating holiday", error: error.message });
     }
 
+    const formattedIstDate = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      weekday: "short",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(parsedHolidayDate);
+
     // Broadcast notifications to all admins
     const currentUserId = req.admin?.id || req.admin?._id;
     const { data: admins } = await supabase.from("admins").select("id");
@@ -76,11 +89,11 @@ export const createHoliday = async (req, res) => {
       if (String(admin.id) !== String(currentUserId)) {
         await createNotificationHelper({
           title: "New Holiday Added",
-          message: `A new holiday "${title}" has been added on ${new Date(date).toDateString()}.`,
+          message: `A new holiday "${title.trim()}" has been added on ${formattedIstDate}.`,
           type: "holiday",
           sender: currentUserId,
           recipient: admin.id,
-          targetTab: "attendance",
+          targetTab: "leave-management",
         });
       }
     }
@@ -98,10 +111,18 @@ export const deleteHoliday = async (req, res) => {
 
   try {
     const { id } = req.params;
-    const { error } = await supabase.from("holidays").delete().eq("id", id);
+    const { data: deleted, error } = await supabase
+      .from("holidays")
+      .delete()
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
 
     if (error) {
-      return res.status(404).json({ message: "Holiday not found or delete failed" });
+      return res.status(500).json({ message: "Delete failed", error: error.message });
+    }
+    if (!deleted) {
+      return res.status(404).json({ message: "Holiday not found" });
     }
 
     res.json({ message: "Holiday removed" });

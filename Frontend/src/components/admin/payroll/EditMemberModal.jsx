@@ -5,6 +5,7 @@ import { X, User, DollarSign, Check } from "lucide-react";
 import { invalidateCache } from "../../../utils/apiCache";
 
 const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
+  const [submitting, setSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     employeeCode: "",
     pan: "",
@@ -22,11 +23,18 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
 
   useEffect(() => {
     if (member) {
+      let formattedDoj = "";
+      if (member.doj) {
+        const d = new Date(member.doj);
+        if (!isNaN(d.getTime())) {
+          formattedDoj = d.toISOString().split("T")[0];
+        }
+      }
       setFormData({
         employeeCode: member.employeeCode || "",
         pan: member.pan || "",
         uan: member.uan || "",
-        doj: member.doj ? new Date(member.doj).toISOString().split("T")[0] : "",
+        doj: formattedDoj,
         gender: member.gender || "Male",
         bank: member.bank || "",
         accountNumber: member.accountNumber || "",
@@ -40,6 +48,8 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
   }, [member]);
 
   const handleSave = () => {
+    if (submitting || !member?._id) return;
+    setSubmitting(true);
     const updatedMember = {
       ...formData,
       basicSalary: Number(formData.basicSalary) || 0,
@@ -58,6 +68,9 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
       .catch((err) => {
         console.error(err);
         alert(err.response?.data?.message || "Failed to update payroll member");
+      })
+      .finally(() => {
+        setSubmitting(false);
       });
   };
 
@@ -295,9 +308,10 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
           <button
             type="button"
             onClick={handleSave}
-            className="px-5 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors shadow-sm flex items-center gap-1.5"
+            disabled={submitting}
+            className="px-5 py-2 bg-indigo-600 text-white rounded-lg text-sm font-semibold hover:bg-indigo-700 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5"
           >
-            <Check className="w-4 h-4" /> Save Changes
+            <Check className="w-4 h-4" /> {submitting ? "Saving..." : "Save Changes"}
           </button>
         </div>
       </div>

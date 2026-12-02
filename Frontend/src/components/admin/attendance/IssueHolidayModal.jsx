@@ -12,6 +12,7 @@ export default function IssueHolidayModal({
   const { pushToast } = useToast();
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   const reset = () => {
     setTitle("");
@@ -19,6 +20,7 @@ export default function IssueHolidayModal({
   };
 
   const handleSubmit = async () => {
+    if (submitting) return;
     if (!title.trim() || !date) {
       pushToast({
         title: "Missing fields",
@@ -28,6 +30,7 @@ export default function IssueHolidayModal({
       return;
     }
 
+    setSubmitting(true);
     try {
       await axios.post("/holidays", { title, date });
 
@@ -46,6 +49,8 @@ export default function IssueHolidayModal({
         message: err.response?.data?.message || "Could not add holiday",
         intent: "error",
       });
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -110,9 +115,10 @@ export default function IssueHolidayModal({
 
             <button
               onClick={handleSubmit}
-              className="px-4 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700"
+              disabled={submitting}
+              className="px-4 py-2 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
             >
-              Issue
+              {submitting ? "Issuing..." : "Issue"}
             </button>
           </div>
         </motion.div>

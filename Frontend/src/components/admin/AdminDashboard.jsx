@@ -21,9 +21,17 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
   const [refreshKey, setRefreshKey] = useState(0);
 
   // Derive activeTab reactively from URL searchParams and permissions without useEffect loops
-  const firstAllowedItem = navItems.find(
-    (item) => admin?.permissions?.[item.id] === true
-  );
+  const hasPermission = (tabId) => {
+    if (!tabId) return false;
+    if (tabId === "leave-management") {
+      return admin?.permissions?.["leave-management"] !== undefined
+        ? admin.permissions["leave-management"] === true
+        : admin?.permissions?.attendance === true;
+    }
+    return admin?.permissions?.[tabId] === true;
+  };
+
+  const firstAllowedItem = navItems.find((item) => hasPermission(item.id));
 
   const requestedTab =
     searchParams.get("tab") || localStorage.getItem("adminActiveTab");
@@ -40,7 +48,7 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
       const isAllowed =
         requestedTab &&
         (requestedTab === "edit-profile" ||
-          ((admin.permissions?.[requestedTab] === true || (requestedTab === "student-onboarding" && admin.permissions?.[requestedTab] !== false)) &&
+          (hasPermission(requestedTab) &&
             navItems.some((i) => i.id === requestedTab)));
       activeTab = isAllowed ? requestedTab : firstAllowedItem?.id || "no-access";
     }
@@ -154,7 +162,7 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 overflow-x-hidden w-full max-w-full">
+    <div className="min-h-screen bg-[#f0f4f9] overflow-x-hidden w-full max-w-full font-sans antialiased">
       <Sidebar
         activeTab={activeTab}
         onChangeTab={handleTabChange}

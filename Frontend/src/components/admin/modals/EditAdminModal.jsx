@@ -1,7 +1,16 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import axios from "../../../axiosConfig";
-import { XCircle } from "lucide-react";
+import { XCircle, AlertCircle } from "lucide-react";
+
+const formatPermissionLabel = (key) => {
+  if (key === "mouUploads") return "MOU Uploads";
+  if (key === "leave-management") return "Leave Management";
+  return key
+    .replace(/([A-Z])/g, " $1")
+    .replace(/-/g, " ")
+    .trim();
+};
 
 const EditAdminModal = ({
   admin,
@@ -14,15 +23,25 @@ const EditAdminModal = ({
   const [form, setForm] = useState(() => {
     // Ensure all possible keys are present
     const completePermissions = Object.fromEntries(
-      permissionKeys.map((key) => [key, admin.permissions?.[key] || false])
+      permissionKeys.map((key) => [
+        key,
+        key === "leave-management"
+          ? admin.permissions?.["leave-management"] ??
+            admin.permissions?.attendance ??
+            false
+          : admin.permissions?.[key] || false,
+      ])
     );
     return {
-      name: admin.name,
-      role: admin.role,
+      name: admin.name || "",
+      role: admin.role || "",
       permissions: completePermissions,
     };
   });
   const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+
+  const hasCurrentRoleInList = roles.some((r) => r.name === form.role);
 
   const handlePermissionToggle = (key) => {
     setForm((prev) => ({
@@ -32,24 +51,28 @@ const EditAdminModal = ({
   };
 
   const handleSave = async () => {
+    setErrorMsg("");
+    if (!form.name.trim()) {
+      setErrorMsg("Full name cannot be empty.");
+      return;
+    }
+
     try {
       setSaving(true);
       await axios.put(
-        `/admin/${admin._id}`,
+        `/admin/${admin._id || admin.id}`,
         {
-          name: form.name,
+          name: form.name.trim(),
           role: form.role,
           permissions: form.permissions,
         },
-        {
-          headers: { Authorization: `Bearer ${token}` },
-        }
+        token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
       );
-      onUpdated();
+      if (onUpdated) await onUpdated();
       onClose();
     } catch (err) {
       console.error("❌ Update failed:", err);
-      alert("Failed to update admin.");
+      setErrorMsg(err.response?.data?.message || "Failed to update admin.");
     } finally {
       setSaving(false);
     }
@@ -110,8 +133,11 @@ const EditAdminModal = ({
                   className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
                 >
                   <option value="">Select Role</option>
+                  {form.role && !hasCurrentRoleInList && (
+                    <option value={form.role}>{form.role}</option>
+                  )}
                   {roles.map((r) => (
-                    <option key={r._id} value={r.name}>
+                    <option key={r._id || r.id} value={r.name}>
                       {r.name}
                     </option>
                   ))}
@@ -136,7 +162,9 @@ const EditAdminModal = ({
                   <tbody>
                     {permissionKeys.map((key) => (
                       <tr key={key} className="border-t border-slate-100 first:border-t-0">
-                        <td className="py-2.5 px-3 capitalize text-xs font-medium text-slate-700">{key}</td>
+                        <td className="py-2.5 px-3 capitalize text-xs font-medium text-slate-700">
+                          {formatPermissionLabel(key)}
+                        </td>
                         <td className="py-2.5 px-3 text-center">
                           <button
                             type="button"
@@ -163,6 +191,13 @@ const EditAdminModal = ({
                 </table>
               </div>
             </div>
+
+            {errorMsg && (
+              <div className="p-2.5 bg-red-50 border border-red-200 rounded-xl flex items-center gap-2 text-xs text-red-700">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
 
             {/* FOOTER */}
             <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 mt-6">

@@ -3,8 +3,8 @@ import React from "react";
 export default function HeatmapMini({ logs = [] }) {
   if (!logs.length) return null;
 
-  const cell = (color) => (
-    <div className={`w-3 h-3 rounded-sm ${color}`} style={{ margin: 1 }}></div>
+  const cell = (color, key) => (
+    <div key={key} className={`w-3 h-3 rounded-sm ${color}`} style={{ margin: 1 }}></div>
   );
 
   return (
@@ -17,6 +17,7 @@ export default function HeatmapMini({ logs = [] }) {
             : r.flags?.includes("Late") ? "bg-yellow-300"
             : r.flags?.includes("Early") ? "bg-orange-300"
             : "bg-green-300",
+            i,
           ),
         )}
       </div>

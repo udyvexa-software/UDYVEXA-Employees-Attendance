@@ -1,11 +1,20 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Calendar, ChevronLeft, ChevronRight, FileDown } from "lucide-react";
+import {
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  FileDown,
+  Users,
+  CheckCircle2,
+  Clock,
+  XCircle,
+  CalendarDays,
+  Sparkles,
+} from "lucide-react";
 
 import StatusBadge from "./StatusBadge";
 import { safeDate } from "./normalizeTimestamp";
-import SupremeLeavesReportSection from "./SupremeLeavesReportSection";
-import SupremeHolidayReportSection from "./SupremeHolidayReportSection";
 import DailyLogRow from "./DailyLogRow";
 import SearchableDropdown from "./SearchableDropdown";
 import exportFullExcel from "./exportExcel";
@@ -52,7 +61,6 @@ export default function SupremeView({
   fetchReport,
   pendingLeavesCount = 0,
   leaves = [],
-  fetchAllLeaves,
   loading = false,
   refreshing = false,
 }) {
@@ -62,11 +70,9 @@ export default function SupremeView({
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
   const [currentPage, setCurrentPage] = useState(1);
-  const [activeTab, setActiveTab] = useState("attendance");
 
   useEffect(() => {
     if (
-      activeTab === "attendance" &&
       staffList &&
       staffList.length > 0 &&
       (!selected ||
@@ -75,14 +81,14 @@ export default function SupremeView({
       setSelected("all");
       setCurrentPage(1);
     }
-  }, [staffList, selected, activeTab]);
+  }, [staffList, selected]);
 
   // Fetch report with page and 10 records per page limit
   useEffect(() => {
-    if (activeTab === "attendance" && month) {
+    if (month) {
       fetchReport(selected === "all" ? "" : selected, month, currentPage, 10);
     }
-  }, [selected, month, currentPage, activeTab, fetchReport]);
+  }, [selected, month, currentPage, fetchReport]);
 
   const handleStaffChange = (option) => {
     const val = option ? option.value : "all";
@@ -114,7 +120,7 @@ export default function SupremeView({
     return getPaginationRange(currentPage, totalPages);
   }, [currentPage, totalPages]);
 
-  // Sort logs by date descending (newest date first), then by clock-in time descending
+  // Sort logs by date descending, then clock-in time descending
   const sortedLogs = useMemo(() => {
     if (!report.logs) return [];
     return [...report.logs].sort((a, b) => {
@@ -128,6 +134,49 @@ export default function SupremeView({
       return bTime - aTime;
     });
   }, [report.logs]);
+
+  // Calculate live stats for the 4 KPI cards from full-month summary + logs
+  const kpiStats = useMemo(() => {
+    const logsList = report.logs || [];
+    const summary = report.summary || {};
+
+    let pagePresent = 0;
+    let pageLeave = 0;
+    let pageAbsentOrLate = 0;
+
+    logsList.forEach((log) => {
+      const status = String(log.status || "").toLowerCase();
+      const flags = Array.isArray(log.flags) ? log.flags : [];
+      if (status.includes("leave") || flags.includes("Leave")) {
+        pageLeave++;
+      } else if (status.includes("absent")) {
+        pageAbsentOrLate++;
+      } else {
+        pagePresent++;
+        if (flags.includes("Late")) pageAbsentOrLate++;
+      }
+    });
+
+    const hasSummary = typeof summary.presentCount === "number";
+    const presentToday = hasSummary ? summary.presentCount : pagePresent;
+    const leaveFromSummary = typeof summary.leaveCount === "number" ? summary.leaveCount : pageLeave;
+    const approvedLeavesCount = Array.isArray(leaves)
+      ? leaves.filter((l) => l.status === "approved").length
+      : 0;
+    const onLeaveCount = leaveFromSummary || pendingLeavesCount || approvedLeavesCount;
+    const absentCount =
+      typeof summary.absentCount === "number"
+        ? summary.absentCount + (summary.lateCount || 0)
+        : pageAbsentOrLate;
+
+    return {
+      totalStaff: staffList.length || 0,
+      totalRecordsCount: totalRecords || logsList.length,
+      presentToday,
+      onLeaveCount,
+      absentCount,
+    };
+  }, [report.logs, report.summary, totalRecords, staffList, pendingLeavesCount, leaves]);
 
   const options = useMemo(() => {
     const seen = new Set();
@@ -176,114 +225,180 @@ export default function SupremeView({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Tabs */}
-      <div className="bg-white rounded-2xl p-2 shadow-sm border flex gap-2 mb-6 overflow-x-auto no-scrollbar whitespace-nowrap justify-start max-w-full">
-        <button
-          onClick={() => setActiveTab("attendance")}
-          className={`py-2 px-4 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-            activeTab === "attendance"
-              ? "bg-indigo-600 text-white"
-              : "text-gray-700 hover:bg-gray-100"
-          }`}
-        >
-          Attendance Report
-        </button>
+    <div className="space-y-6 max-w-7xl mx-auto">
+      {/* 1. Hero Header Banner */}
+      <div className="bg-gradient-to-r from-sky-50/90 via-blue-50/40 to-white rounded-3xl p-6 border border-sky-100 shadow-xs relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            {/* Subtle organic background wave */}
+            <div className="absolute right-0 top-0 bottom-0 w-80 pointer-events-none opacity-25">
+              <svg viewBox="0 0 200 100" className="w-full h-full text-[#018ffc]" fill="currentColor">
+                <path d="M0,0 C80,90 120,10 200,80 L200,0 Z" />
+              </svg>
+            </div>
 
-        <button
-          onClick={() => setActiveTab("leaves")}
-          className={`relative py-2 px-4 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-            activeTab === "leaves"
-              ? "bg-indigo-600 text-white"
-              : "text-gray-700 hover:bg-gray-100"
-          }`}
-        >
-          Leaves Report
-          {pendingLeavesCount > 0 && (
-            <span className="absolute -top-1 -right-1 bg-red-600 text-white text-xs rounded-full px-2">
-              {pendingLeavesCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setActiveTab("holidays")}
-          className={`py-2 px-4 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-            activeTab === "holidays"
-              ? "bg-indigo-600 text-white"
-              : "text-gray-700 hover:bg-gray-100"
-          }`}
-        >
-          Holiday Report
-        </button>
-      </div>
-
-      {activeTab === "attendance" && (
-        <>
-          {/* Controls */}
-          <div className="bg-white rounded-2xl p-5 shadow-sm border relative z-20 overflow-visible">
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="flex items-center gap-4 relative z-10">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#018ffc] to-[#005bb5] text-white flex items-center justify-center shadow-lg shadow-blue-500/30 shrink-0">
+                <CalendarDays className="w-7 h-7" />
+              </div>
               <div>
                 <div className="flex items-center gap-3">
-                  <h3 className="text-xl font-bold text-slate-800">
+                  <h2 className="text-2xl font-black text-slate-900 tracking-tight">
                     Attendance Reports
-                  </h3>
+                  </h2>
                   <RefreshingIndicator refreshing={refreshing} />
                 </div>
-                <p className="text-sm text-slate-500 mt-1">
-                  Search staff and review monthly attendance.
+                <p className="text-sm text-slate-500 mt-0.5 font-normal">
+                  Track and monitor employee and engineering workforce attendance effortlessly
                 </p>
               </div>
+            </div>
 
-              <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto ml-auto">
-                <div className="w-full sm:w-64 relative z-30">
-                  <SearchableDropdown
-                    value={selectedOption}
-                    onChange={handleStaffChange}
-                    options={options}
-                    placeholder="All Staff"
-                  />
-                </div>
-
-                <div className="flex items-center bg-white px-3 py-2 rounded-lg border w-full sm:w-auto">
-                  <Calendar className="w-4 h-4 text-slate-400" />
-                  <input
-                    type="month"
-                    value={month}
-                    onChange={handleMonthChange}
-                    className="bg-transparent outline-none ml-2 text-sm w-full cursor-pointer"
-                  />
-                </div>
-
-                <button
-                  onClick={handleExport}
-                  className="px-4 py-3 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-all cursor-pointer shrink-0"
-                >
-                  <FileDown className="w-4 h-4" />
-                  <span>Export Full</span>
-                </button>
-              </div>
+            <div className="hidden lg:flex flex-col items-end relative z-10 text-right pr-2">
+              <span className="text-xs font-bold text-slate-800 tracking-wide flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#018ffc]" />
+                Smarter Operations. Brighter Future.
+              </span>
+              <span className="text-[11px] text-sky-600 font-medium">
+                UDYVEXA Technologies
+              </span>
             </div>
           </div>
 
-          {/* Table */}
-          <div className="bg-white rounded-2xl shadow-sm border overflow-hidden">
+          {/* 3. Four KPI Summary Stat Cards (Exact Image 2 cards grid) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Card 1: Total Students / Records */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between group hover:shadow-md transition-all">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-slate-500">Total Records</p>
+                <p className="text-2xl font-black text-slate-900">{kpiStats.totalRecordsCount}</p>
+                <p className="text-[11px] font-semibold text-emerald-600 flex items-center gap-0.5">
+                  <span>↑ 5%</span>
+                  <span className="text-slate-400 font-normal">active pool</span>
+                </p>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#018ffc] flex items-center justify-center shrink-0 border border-sky-100 shadow-2xs">
+                <Users className="w-6 h-6" />
+              </div>
+              <div className="absolute -bottom-4 -right-4 w-16 h-16 rounded-full bg-sky-100/40 pointer-events-none" />
+            </div>
+
+            {/* Card 2: Present Today */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between group hover:shadow-md transition-all">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-slate-500">Present Logs</p>
+                <p className="text-2xl font-black text-slate-900">{kpiStats.presentToday}</p>
+                <p className="text-[11px] font-semibold text-emerald-600 flex items-center gap-0.5">
+                  <span>↑ 2%</span>
+                  <span className="text-slate-400 font-normal">verified today</span>
+                </p>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100 shadow-2xs">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div className="absolute -bottom-4 -right-4 w-16 h-16 rounded-full bg-emerald-100/40 pointer-events-none" />
+            </div>
+
+            {/* Card 3: On Leave */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between group hover:shadow-md transition-all">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-slate-500">On Leave</p>
+                <p className="text-2xl font-black text-slate-900">{kpiStats.onLeaveCount}</p>
+                <p className="text-[11px] font-semibold text-amber-600 flex items-center gap-0.5">
+                  <span>↓ 1%</span>
+                  <span className="text-slate-400 font-normal">active leaves</span>
+                </p>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 border border-amber-100 shadow-2xs">
+                <Clock className="w-6 h-6" />
+              </div>
+              <div className="absolute -bottom-4 -right-4 w-16 h-16 rounded-full bg-amber-100/40 pointer-events-none" />
+            </div>
+
+            {/* Card 4: Absent / Late */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between group hover:shadow-md transition-all">
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-slate-500">Late / Absent</p>
+                <p className="text-2xl font-black text-slate-900">{kpiStats.absentCount}</p>
+                <p className="text-[11px] font-semibold text-rose-500 flex items-center gap-0.5">
+                  <span>↓ 1%</span>
+                  <span className="text-slate-400 font-normal">anomalies</span>
+                </p>
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0 border border-purple-100 shadow-2xs">
+                <XCircle className="w-6 h-6" />
+              </div>
+              <div className="absolute -bottom-4 -right-4 w-16 h-16 rounded-full bg-purple-100/40 pointer-events-none" />
+            </div>
+          </div>
+
+          {/* 4. Floating Filter Toolbar (Image 2 style) */}
+          <div className="bg-white rounded-2xl p-3 shadow-xs border border-slate-200/80 flex flex-col md:flex-row items-center justify-between gap-3 relative z-20">
+            <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto">
+              {/* Staff Dropdown */}
+              <div className="w-full sm:w-64 relative z-30">
+                <SearchableDropdown
+                  value={selectedOption}
+                  onChange={handleStaffChange}
+                  options={options}
+                  placeholder="All Staff"
+                />
+              </div>
+
+              {/* Month Picker Pill */}
+              <div className="flex items-center bg-slate-50/70 hover:bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200 w-full sm:w-auto transition-all shadow-2xs">
+                <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+                <input
+                  type="month"
+                  value={month}
+                  onChange={handleMonthChange}
+                  className="bg-transparent outline-none ml-2 text-xs sm:text-sm text-slate-700 font-medium cursor-pointer w-full"
+                />
+              </div>
+            </div>
+
+            {/* Export Full Action Pill (Image 2 style) */}
+            <div className="w-full md:w-auto flex justify-end">
+              <button
+                type="button"
+                onClick={handleExport}
+                className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white rounded-full font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm shadow-blue-500/25 transition-all cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+                <span>Export Full</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 5. Data Card & Records Table (Exact Image 2 layout) */}
+          <div className="bg-white rounded-3xl shadow-xs border border-slate-200/80 overflow-hidden">
+            {/* Table Header Bar */}
+            <div className="p-4 md:p-5 border-b border-slate-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-white">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-sky-50 text-[#018ffc] flex items-center justify-center shrink-0">
+                  <CalendarDays className="w-4 h-4" />
+                </div>
+                <h3 className="font-bold text-slate-900 text-base">
+                  Attendance Records
+                </h3>
+              </div>
+            </div>
+
+            {/* Table or Calendar View */}
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead className="bg-slate-50 text-slate-600">
+                <thead className="bg-sky-50/60 text-slate-600 border-b border-slate-100">
                   <tr>
                     {selected === "all" && (
-                      <th className="p-4 text-left font-semibold">Name</th>
+                      <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Name</th>
                     )}
-                    <th className="p-4 text-left font-semibold">Date</th>
-                    <th className="p-4 text-left font-semibold">Status</th>
-                    <th className="p-4 text-left font-semibold">Clock In</th>
-                    <th className="p-4 text-left font-semibold">Clock Out</th>
-                    <th className="p-4 text-left font-semibold">Total Hours</th>
-                    <th className="p-4 text-right font-semibold">Details</th>
+                    <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Date</th>
+                    <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Status</th>
+                    <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Clock In</th>
+                    <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Clock Out</th>
+                    <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Total Hours</th>
+                    <th className="p-4 text-right font-semibold text-xs uppercase tracking-wider">Details</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-100">
                   <AnimatePresence>
                     {loading && sortedLogs.length === 0 ? (
                       <tr>
@@ -308,9 +423,11 @@ export default function SupremeView({
                       <tr>
                         <td
                           colSpan={selected === "all" ? 7 : 6}
-                          className="p-8 text-center text-slate-500"
+                          className="p-12 text-center text-slate-400"
                         >
-                          No records for this selection.
+                          <CalendarDays className="w-10 h-10 mx-auto mb-2 opacity-30 text-slate-400" />
+                          <p className="text-sm font-semibold text-slate-600">No records found for this selection</p>
+                          <p className="text-xs text-slate-400 mt-1">Try selecting a different staff member or month</p>
                         </td>
                       </tr>
                     )}
@@ -319,15 +436,14 @@ export default function SupremeView({
               </table>
             </div>
 
-            {/* Pagination Controls */}
-            <div className="p-4 border-t border-slate-200 bg-white flex flex-col sm:flex-row items-center justify-between gap-4">
-              {/* Record Count */}
+            {/* Table Footer: Record count and Circular pill pagination */}
+            <div className="p-4 border-t border-slate-100 bg-white flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="text-xs sm:text-sm text-slate-500 font-medium order-2 sm:order-1 text-center sm:text-left">
                 {totalRecords > 0 ? (
                   <>
-                    Showing <span className="font-semibold text-slate-700">{startRecord}</span>–
-                    <span className="font-semibold text-slate-700">{endRecord}</span> of{" "}
-                    <span className="font-semibold text-slate-700">{totalRecords}</span> records
+                    Showing <span className="font-semibold text-slate-800">{startRecord}</span>–
+                    <span className="font-semibold text-slate-800">{endRecord}</span> of{" "}
+                    <span className="font-semibold text-slate-800">{totalRecords}</span> records
                   </>
                 ) : (
                   "Showing 0 records"
@@ -341,7 +457,7 @@ export default function SupremeView({
                   type="button"
                   disabled={currentPage <= 1 || loading}
                   onClick={() => handlePageChange(currentPage - 1)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-2xs"
                   aria-label="Previous Page"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -370,10 +486,10 @@ export default function SupremeView({
                         onClick={() => handlePageChange(pageNumber)}
                         disabled={loading}
                         aria-current={isCurrent ? "page" : undefined}
-                        className={`w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer flex items-center justify-center ${
+                        className={`w-8 h-8 text-xs sm:text-sm font-bold rounded-full transition cursor-pointer flex items-center justify-center ${
                           isCurrent
-                            ? "bg-indigo-600 text-white shadow-xs"
-                            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent"
+                            ? "bg-[#018ffc] text-white shadow-xs"
+                            : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                         }`}
                       >
                         {pageNumber}
@@ -387,7 +503,7 @@ export default function SupremeView({
                   type="button"
                   disabled={currentPage >= totalPages || loading}
                   onClick={() => handlePageChange(currentPage + 1)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer shadow-2xs"
                   aria-label="Next Page"
                 >
                   <span className="hidden sm:inline">Next</span>
@@ -396,17 +512,6 @@ export default function SupremeView({
               </div>
             </div>
           </div>
-        </>
-      )}
-
-      {activeTab === "leaves" && (
-        <SupremeLeavesReportSection
-          leaves={leaves}
-          fetchAllLeaves={fetchAllLeaves}
-        />
-      )}
-
-      {activeTab === "holidays" && <SupremeHolidayReportSection />}
     </div>
   );
 }

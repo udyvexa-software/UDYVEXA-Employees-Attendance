@@ -1,5 +1,17 @@
 import bcrypt from "bcrypt";
 import { supabase } from "../config/supabaseClient.js";
+import { emitSecurityRealtimeEvent } from "../services/realtimeService.js";
+
+const SUPREME_DEFAULT_PERMISSIONS = {
+  attendance: true,
+  "leave-management": true,
+  tasks: true,
+  payroll: true,
+  recruitments: true,
+  collaborations: true,
+  security: true,
+  mouUploads: true,
+};
 
 const formatAdminRecord = (admin) => {
   if (!admin) return null;
@@ -26,13 +38,19 @@ export const createAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can create admins" });
     }
 
-    const { name, email, password, role, permissions } = req.body;
-    
+    const { name, email, password, role, permissions } = req.body || {};
+    const trimmedName = typeof name === "string" ? name.trim() : "";
+    const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+
+    if (!trimmedName || !trimmedEmail || !password) {
+      return res.status(400).json({ message: "Name, email, and password are required" });
+    }
+
     const { data: existing } = await supabase
       .from("admins")
       .select("id")
-      .ilike("email", email.trim())
-      .single();
+      .ilike("email", trimmedEmail)
+      .maybeSingle();
 
     if (existing)
       return res.status(400).json({ message: "Admin already exists" });
@@ -42,8 +60,8 @@ export const createAdmin = async (req, res) => {
       .from("admins")
       .insert([
         {
-          name: name.trim(),
-          email: email.trim().toLowerCase(),
+          name: trimmedName,
+          email: trimmedEmail,
           password_hash: passwordHash,
           role: role || "Admin",
           permissions: permissions || {},
@@ -56,7 +74,14 @@ export const createAdmin = async (req, res) => {
       return res.status(500).json({ message: "Error creating admin", error: error.message });
     }
 
-    res.status(201).json({ message: "Admin created", admin: formatAdminRecord(created) });
+    const formatted = formatAdminRecord(created);
+    emitSecurityRealtimeEvent({
+      eventName: "ADMIN_EVENT",
+      type: "ADMIN_CREATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime admin create emit failed:", e));
+
+    res.status(201).json({ message: "Admin created", admin: formatted });
   } catch (err) {
     console.error("❌ Create admin error:", err);
     res.status(500).json({ message: "Server error" });
@@ -70,12 +95,19 @@ export const createSupremeAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can create supreme admins" });
     }
 
-    const { name, email, password } = req.body;
+    const { name, email, password, permissions } = req.body || {};
+    const trimmedName = typeof name === "string" ? name.trim() : "";
+    const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+
+    if (!trimmedName || !trimmedEmail || !password) {
+      return res.status(400).json({ message: "Name, email, and password are required" });
+    }
+
     const { data: existing } = await supabase
       .from("admins")
       .select("id")
-      .ilike("email", email.trim())
-      .single();
+      .ilike("email", trimmedEmail)
+      .maybeSingle();
 
     if (existing)
       return res.status(400).json({ message: "Supreme Admin already exists" });
@@ -85,10 +117,11 @@ export const createSupremeAdmin = async (req, res) => {
       .from("admins")
       .insert([
         {
-          name: name.trim(),
-          email: email.trim().toLowerCase(),
+          name: trimmedName,
+          email: trimmedEmail,
           password_hash: passwordHash,
           role: "Supreme",
+          permissions: permissions || SUPREME_DEFAULT_PERMISSIONS,
         },
       ])
       .select()
@@ -98,7 +131,14 @@ export const createSupremeAdmin = async (req, res) => {
       return res.status(500).json({ message: "Error creating supreme admin", error: error.message });
     }
 
-    res.status(201).json({ message: "Supreme Admin created", supremeAdmin: formatAdminRecord(created) });
+    const formatted = formatAdminRecord(created);
+    emitSecurityRealtimeEvent({
+      eventName: "ADMIN_EVENT",
+      type: "ADMIN_CREATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime supreme admin create emit failed:", e));
+
+    res.status(201).json({ message: "Supreme Admin created", supremeAdmin: formatted });
   } catch (err) {
     console.error("❌ Create supreme admin error:", err);
     res.status(500).json({ message: "Server error" });
@@ -108,6 +148,10 @@ export const createSupremeAdmin = async (req, res) => {
 // SupremeAdmins
 export const getSupremeAdmins = async (req, res) => {
   try {
+    if (req.admin?.role !== "Supreme" && !req.admin?.permissions?.security) {
+      return res.status(403).json({ message: "Forbidden: Security access required" });
+    }
+
     const { data: admins, error } = await supabase
       .from("admins")
       .select("*")
@@ -125,6 +169,10 @@ export const getSupremeAdmins = async (req, res) => {
 // 📋 Get all admins
 export const getAdmins = async (req, res) => {
   try {
+    if (req.admin?.role !== "Supreme" && !req.admin?.permissions?.security) {
+      return res.status(403).json({ message: "Forbidden: Security access required" });
+    }
+
     const { data: admins, error } = await supabase
       .from("admins")
       .select("*")
@@ -226,16 +274,42 @@ export const updateAdminPermissions = async (req, res) => {
     }
 
     const { id } = req.params;
-    const updateData = { ...req.body };
+    const body = req.body || {};
+    const updateData = { updated_at: new Date().toISOString() };
 
-    if (updateData.password) {
-      updateData.password_hash = await bcrypt.hash(updateData.password, 10);
-      delete updateData.password;
+    const isSelf = String(id) === String(req.admin?.id);
+    if (isSelf) {
+      if (body.role !== undefined && body.role !== "Supreme") {
+        return res.status(400).json({ message: "You cannot demote your own Supreme Admin role" });
+      }
+      if (body.status !== undefined && String(body.status).toLowerCase() !== "active") {
+        return res.status(400).json({ message: "You cannot deactivate your own active account" });
+      }
     }
 
-    if (updateData.profilePicture !== undefined) {
-      updateData.profile_picture = updateData.profilePicture;
-      delete updateData.profilePicture;
+    if (body.name !== undefined) {
+      const trimmed = String(body.name).trim();
+      if (!trimmed) return res.status(400).json({ message: "Name cannot be empty" });
+      updateData.name = trimmed;
+    }
+    if (body.email !== undefined) {
+      const trimmedEmail = String(body.email).trim().toLowerCase();
+      if (!trimmedEmail) return res.status(400).json({ message: "Email cannot be empty" });
+      updateData.email = trimmedEmail;
+    }
+    if (body.role !== undefined) updateData.role = body.role || "Admin";
+    if (body.permissions !== undefined) updateData.permissions = body.permissions;
+    if (body.department !== undefined) updateData.department = body.department;
+    if (body.designation !== undefined) updateData.designation = body.designation;
+    if (body.phone !== undefined) updateData.phone = body.phone;
+    if (body.status !== undefined) updateData.status = body.status;
+
+    if (body.password) {
+      updateData.password_hash = await bcrypt.hash(body.password, 10);
+    }
+
+    if (body.profilePicture !== undefined) {
+      updateData.profile_picture = body.profilePicture;
     }
 
     const { data: updated, error } = await supabase
@@ -243,13 +317,23 @@ export const updateAdminPermissions = async (req, res) => {
       .update(updateData)
       .eq("id", id)
       .select()
-      .single();
+      .maybeSingle();
 
-    if (error || !updated) {
-      return res.status(404).json({ message: "Admin not found or update failed" });
+    if (error) {
+      return res.status(500).json({ message: error.message || "Update failed" });
+    }
+    if (!updated) {
+      return res.status(404).json({ message: "Admin not found" });
     }
 
-    res.json({ message: "Admin updated successfully", admin: formatAdminRecord(updated) });
+    const formatted = formatAdminRecord(updated);
+    emitSecurityRealtimeEvent({
+      eventName: "ADMIN_EVENT",
+      type: "ADMIN_UPDATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime admin update emit failed:", e));
+
+    res.json({ message: "Admin updated successfully", admin: formatted });
   } catch (err) {
     console.error("❌ Update Admin Error:", err);
     res.status(500).json({ message: "Server error" });
@@ -264,13 +348,31 @@ export const deleteAdmin = async (req, res) => {
     }
 
     const { id } = req.params;
-    const { error } = await supabase.from("admins").delete().eq("id", id);
-
-    if (error) {
-      return res.status(404).json({ message: "Admin not found or delete failed" });
+    if (String(id) === String(req.admin?.id)) {
+      return res.status(400).json({ message: "You cannot delete your own active account" });
     }
 
-    res.json({ message: "Admin deleted successfully" });
+    const { data: deleted, error } = await supabase
+      .from("admins")
+      .delete()
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+
+    if (error) {
+      return res.status(500).json({ message: error.message || "Delete failed" });
+    }
+    if (!deleted) {
+      return res.status(404).json({ message: "Admin not found" });
+    }
+
+    emitSecurityRealtimeEvent({
+      eventName: "ADMIN_EVENT",
+      type: "ADMIN_DELETED",
+      id: deleted.id,
+    }).catch((e) => console.error("Realtime admin delete emit failed:", e));
+
+    res.json({ message: "Admin deleted successfully", id: deleted.id });
   } catch (err) {
     console.error("❌ Delete Admin Error:", err);
     res.status(500).json({ message: "Server error" });
@@ -281,15 +383,29 @@ export const deleteAdmin = async (req, res) => {
 export const uploadProfilePicture = async (req, res) => {
   try {
     const adminId = req.admin?.id || req.admin?._id;
-    const { profilePicture } = req.body;
+    const { profilePicture } = req.body || {};
 
     if (!adminId) {
       return res.status(400).json({ message: "Admin session ID missing" });
     }
 
+    if (typeof profilePicture !== "string" || !profilePicture.trim()) {
+      return res.status(400).json({ message: "Valid profile picture is required" });
+    }
+
+    const trimmedPic = profilePicture.trim();
+    const isDataImage = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmedPic);
+    const isHttpUrl = /^https?:\/\//i.test(trimmedPic);
+    if (!isDataImage && !isHttpUrl) {
+      return res.status(400).json({ message: "Profile picture must be a valid image data URI or URL" });
+    }
+    if (trimmedPic.length > 2 * 1024 * 1024) {
+      return res.status(413).json({ message: "Profile picture is too large (max 2 MB)" });
+    }
+
     const { data: updated, error } = await supabase
       .from("admins")
-      .update({ profile_picture: profilePicture })
+      .update({ profile_picture: trimmedPic, updated_at: new Date().toISOString() })
       .eq("id", adminId)
       .select()
       .single();
@@ -312,10 +428,18 @@ export const uploadProfilePicture = async (req, res) => {
 export const changePassword = async (req, res) => {
   try {
     const adminId = req.admin?.id || req.admin?._id;
-    const { oldPassword, newPassword } = req.body;
+    const { oldPassword, newPassword } = req.body || {};
 
     if (!adminId) {
       return res.status(400).json({ message: "Admin session ID missing" });
+    }
+
+    if (typeof oldPassword !== "string" || !oldPassword || typeof newPassword !== "string" || !newPassword.trim()) {
+      return res.status(400).json({ message: "Old password and new password are required" });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: "New password must be at least 6 characters long" });
     }
 
     const { data: admin, error } = await supabase
@@ -334,7 +458,14 @@ export const changePassword = async (req, res) => {
     }
 
     const newPasswordHash = await bcrypt.hash(newPassword, 10);
-    await supabase.from("admins").update({ password_hash: newPasswordHash }).eq("id", adminId);
+    const { error: updateErr } = await supabase
+      .from("admins")
+      .update({ password_hash: newPasswordHash, updated_at: new Date().toISOString() })
+      .eq("id", adminId);
+
+    if (updateErr) {
+      return res.status(500).json({ message: "Failed to update password", error: updateErr.message });
+    }
 
     res.json({ message: "Password changed successfully" });
   } catch (err) {

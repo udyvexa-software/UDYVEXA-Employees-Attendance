@@ -16,7 +16,8 @@ const UploadDocumentModal = ({
   const [errorMsg, setErrorMsg] = useState("");
 
   const handleFileChange = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
+    e.target.value = "";
     setErrorMsg("");
     if (file) {
       const allowedMimeTypes = [
@@ -154,7 +155,7 @@ const UploadDocumentModal = ({
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label
-                  htmlFor="documentUpload"
+                  htmlFor="file-upload"
                   className="block text-xs font-semibold text-slate-700 mb-2"
                 >
                   Select Document (PDF, JPEG, PNG, WebP — Max 5MB)

@@ -447,7 +447,7 @@ const MembersTab = () => {
                 <div className="p-3 bg-amber-50 rounded-xl border border-amber-200/80 text-xs text-amber-800 space-y-1">
                   <p className="font-semibold">⚠️ Note:</p>
                   <p>
-                    This will remove the employee from active payroll management. Any historical payslips already issued will be preserved.
+                    This will permanently remove the employee and any associated payslip records stored on their payroll profile.
                   </p>
                 </div>
               </div>

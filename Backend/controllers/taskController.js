@@ -220,12 +220,46 @@ export const getTasks = async (req, res) => {
   }
 };
 
+const ALLOWED_TASK_STATUSES = ["Pending", "In Progress", "Completed", "Delayed"];
+
+const isTaskParticipant = (task, userId, role) => {
+  if (role === "Supreme") return true;
+  if (!task || !userId) return false;
+  return (
+    String(task.assigned_to) === String(userId) ||
+    String(task.assigned_by) === String(userId)
+  );
+};
+
 export const updateTaskStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status } = req.body || {};
     const currentUserId = req.admin?.id || req.admin?._id;
     const currentUserName = req.admin?.name || "Admin";
+    const userRole = req.admin?.role;
+
+    if (!status || !ALLOWED_TASK_STATUSES.includes(status)) {
+      return res.status(400).json({ message: "Invalid task status" });
+    }
+
+    const { data: existingTask, error: fetchErr } = await supabase
+      .from("tasks")
+      .select("*")
+      .eq("id", id)
+      .single();
+
+    if (fetchErr || !existingTask) {
+      return res.status(404).json({ message: "Task not found" });
+    }
+
+    if (!isTaskParticipant(existingTask, currentUserId, userRole)) {
+      return res.status(403).json({ message: "Forbidden: Not authorized to update this task" });
+    }
+
+    if (existingTask.status === "SCHEDULED") {
+      return res.status(400).json({ message: "Cannot change status of a scheduled task before delivery" });
+    }
 
     const { data: updated, error } = await supabase
       .from("tasks")
@@ -286,7 +320,19 @@ export const deleteTask = async (req, res) => {
       return res.status(404).json({ message: "Task not found" });
     }
 
-    if (userRole !== "Supreme" && userRole !== "Manager" && String(task.assigned_by) !== String(currentUserId)) {
+    let isManagerRole = userRole === "Supreme" || userRole === "Manager";
+    if (!isManagerRole && userRole) {
+      const { data: roleRow } = await supabase
+        .from("roles")
+        .select("type")
+        .eq("name", userRole)
+        .maybeSingle();
+      if (roleRow?.type === "Manager") {
+        isManagerRole = true;
+      }
+    }
+
+    if (!isManagerRole && String(task.assigned_by) !== String(currentUserId)) {
       return res.status(403).json({ message: "Forbidden: Not authorized to delete this task" });
     }
 
@@ -326,6 +372,10 @@ export const addTaskRequest = async (req, res) => {
       return res.status(404).json({ message: "Task not found" });
     }
 
+    if (!isTaskParticipant(task, currentUserId, req.admin?.role)) {
+      return res.status(403).json({ message: "Forbidden: Not authorized to message on this task" });
+    }
+
     const requests = Array.isArray(task.requests) ? [...task.requests] : [];
     const newRequest = {
       _id: Math.random().toString(36).slice(2, 11),
@@ -334,7 +384,7 @@ export const addTaskRequest = async (req, res) => {
       requestedByModel: isSupreme ? "SupremeAdmin" : "Admin",
       read: false,
       readBySupreme: isSupreme,
-      readByNormal: false,
+      readByNormal: !isSupreme,
       createdAt: new Date().toISOString(),
     };
 
@@ -349,7 +399,8 @@ export const addTaskRequest = async (req, res) => {
 
     if (updateErr) throw updateErr;
 
-    const receiverId = isSupreme ? task.assigned_to : task.assigned_by;
+    const isAssignee = String(currentUserId) === String(task.assigned_to);
+    const receiverId = isAssignee ? task.assigned_by : task.assigned_to;
 
     if (receiverId && String(receiverId) !== String(currentUserId)) {
       try {
@@ -416,7 +467,15 @@ export const markTaskNotificationsAsRead = async (req, res) => {
     // 2. Mark in Task.requests array
     const { data: task } = await supabase.from("tasks").select("*").eq("id", taskId).single();
 
-    if (task && Array.isArray(task.requests)) {
+    if (!task) {
+      return res.status(404).json({ message: "Task not found" });
+    }
+
+    if (!isTaskParticipant(task, currentUserId, req.admin?.role)) {
+      return res.status(403).json({ message: "Forbidden: Not authorized for this task" });
+    }
+
+    if (Array.isArray(task.requests)) {
       let modified = false;
       const updatedRequests = task.requests.map((r) => {
         const reqUserId = typeof r.requestedBy === "object" ? r.requestedBy.id || r.requestedBy._id : r.requestedBy;
@@ -586,8 +645,14 @@ export const markNormalRequestsAsRead = async (req, res) => {
 export const markSingleRequestAsRead = async (req, res) => {
   try {
     const { requestId } = req.params;
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const isSupreme = req.admin?.role === "Supreme";
 
-    const { data: tasks } = await supabase.from("tasks").select("*");
+    let query = supabase.from("tasks").select("*");
+    if (!isSupreme) {
+      query = query.or(`assigned_to.eq.${currentUserId},assigned_by.eq.${currentUserId}`);
+    }
+    const { data: tasks } = await query;
 
     for (const t of tasks || []) {
       if (Array.isArray(t.requests)) {
@@ -595,7 +660,12 @@ export const markSingleRequestAsRead = async (req, res) => {
         const updated = t.requests.map((r) => {
           if (String(r._id || r.id) === String(requestId)) {
             modified = true;
-            return { ...r, read: true, readBySupreme: true, readByNormal: true };
+            return {
+              ...r,
+              read: true,
+              readBySupreme: isSupreme ? true : Boolean(r.readBySupreme),
+              readByNormal: !isSupreme ? true : Boolean(r.readByNormal),
+            };
           }
           return r;
         });

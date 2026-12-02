@@ -4,39 +4,46 @@ import { X, User, DollarSign, Check } from "lucide-react";
 
 import { invalidateCache } from "../../../utils/apiCache";
 
+const INITIAL_FORM_DATA = {
+  employeeCode: "",
+  pan: "",
+  uan: "",
+  doj: "",
+  gender: "Male",
+  bank: "",
+  accountNumber: "",
+  basicSalary: 0,
+  houseRentAllowance: 0,
+  employeePF: 0,
+  professionalTax: 0,
+  incomeTax: 0,
+};
+
 const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
   const [admins, setAdmins] = useState([]);
   const [selectedAdmin, setSelectedAdmin] = useState("");
-  const [formData, setFormData] = useState({
-    employeeCode: "",
-    pan: "",
-    uan: "",
-    doj: "",
-    gender: "Male",
-    bank: "",
-    accountNumber: "",
-    basicSalary: 0,
-    houseRentAllowance: 0,
-    employeePF: 0,
-    professionalTax: 0,
-    incomeTax: 0,
-  });
+  const [submitting, setSubmitting] = useState(false);
+  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
 
   useEffect(() => {
     if (isOpen) {
+      setSelectedAdmin("");
+      setFormData(INITIAL_FORM_DATA);
       axios
         .get("/payroll/admins-not-in-payroll")
-        .then((res) => setAdmins(res.data))
+        .then((res) => setAdmins(Array.isArray(res.data) ? res.data : []))
         .catch((err) => console.error(err));
     }
   }, [isOpen]);
 
   const handleSave = () => {
+    if (submitting) return;
     const selectedAdminData = admins.find(
       (admin) => admin._id === selectedAdmin,
     );
     if (!selectedAdminData) return;
 
+    setSubmitting(true);
     const newMemberData = {
       adminId: selectedAdmin,
       name: selectedAdminData.name,
@@ -51,12 +58,17 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
       .post("/payroll/members", newMemberData)
       .then(() => {
         invalidateCache("payroll:members");
+        setSelectedAdmin("");
+        setFormData(INITIAL_FORM_DATA);
         onMemberAdded();
         onClose();
       })
       .catch((err) => {
         console.error(err);
         alert(err.response?.data?.message || "Failed to add payroll member");
+      })
+      .finally(() => {
+        setSubmitting(false);
       });
   };
 
@@ -323,10 +335,10 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
           <button
             type="button"
             onClick={handleSave}
-            disabled={!selectedAdmin}
+            disabled={!selectedAdmin || submitting}
             className="px-5 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5"
           >
-            <Check className="w-4 h-4" /> Save Member
+            <Check className="w-4 h-4" /> {submitting ? "Saving..." : "Save Member"}
           </button>
         </div>
       </div>

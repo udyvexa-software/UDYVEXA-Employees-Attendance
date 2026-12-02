@@ -10,20 +10,36 @@ const AdminLogin = lazy(() => import("./components/AdminLogin"));
 const AdminDashboard = lazy(() => import("./components/admin/AdminDashboard"));
 
 function App() {
-  const [adminInfo, setAdminInfo] = useState(() => {
-    try {
-      const saved = localStorage.getItem("adminInfo");
-      return saved ? JSON.parse(saved) : null;
-    } catch (e) {
-      return null;
-    }
-  });
-  const [loading, setLoading] = useState(!adminInfo);
+  const [adminInfo, setAdminInfo] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   // Derived state for authentication status
   const isAuthenticated = !!adminInfo;
 
-  // Load admin session status on start
+  // Global 401 interceptor: clear stale session state if cookie expires mid-session
+  useEffect(() => {
+    const interceptorId = axios.interceptors.response.use(
+      (response) => response,
+      (error) => {
+        const status = error?.response?.status;
+        const reqUrl = error?.config?.url || "";
+        if (
+          status === 401 &&
+          !reqUrl.includes("/auth/login") &&
+          !reqUrl.includes("/auth/verify")
+        ) {
+          setAdminInfo(null);
+          localStorage.removeItem("adminInfo");
+        }
+        return Promise.reject(error);
+      }
+    );
+    return () => {
+      axios.interceptors.response.eject(interceptorId);
+    };
+  }, []);
+
+  // Verify active cookie session before mounting dashboard
   useEffect(() => {
     const checkSession = async () => {
       try {
@@ -32,7 +48,9 @@ function App() {
         setAdminInfo(adminData);
         localStorage.setItem("adminInfo", JSON.stringify(adminData));
       } catch (e) {
-        console.error("No active session:", e.message);
+        if (e?.response?.status !== 401) {
+          console.error("Session verification error:", e.message);
+        }
         setAdminInfo(null);
         localStorage.removeItem("adminInfo");
       } finally {

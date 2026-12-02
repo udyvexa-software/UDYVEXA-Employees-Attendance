@@ -1,5 +1,8 @@
 // controllers/roleController.js
 import { supabase } from "../config/supabaseClient.js";
+import { emitSecurityRealtimeEvent } from "../services/realtimeService.js";
+
+const VALID_ROLE_TYPES = new Set(["Employee", "Manager"]);
 
 const formatRoleRecord = (r) => {
   if (!r) return null;
@@ -13,6 +16,33 @@ const formatRoleRecord = (r) => {
     createdAt: r.created_at || r.createdAt,
     updatedAt: r.updated_at || r.updatedAt,
   };
+};
+
+// Detect if assigning parentId as reports_to for roleId would create a cycle
+const wouldCreateHierarchyCycle = async (roleId, parentId) => {
+  if (!parentId) return false;
+  if (String(roleId) === String(parentId)) return true;
+
+  const { data: allRoles, error } = await supabase
+    .from("roles")
+    .select("id, reports_to");
+
+  if (error || !allRoles) return false;
+
+  const parentMap = new Map(
+    allRoles.map((r) => [String(r.id), r.reports_to ? String(r.reports_to) : null])
+  );
+
+  const visited = new Set([String(roleId)]);
+  let current = String(parentId);
+
+  while (current) {
+    if (visited.has(current)) return true;
+    visited.add(current);
+    current = parentMap.get(current) || null;
+  }
+
+  return false;
 };
 
 // Get all roles
@@ -44,20 +74,32 @@ export const createRole = async (req, res) => {
     }
 
     const { name, type, reportsTo } = req.body || {};
+    const trimmedName = typeof name === "string" ? name.trim() : "";
 
-    if (!name) return res.status(400).json({ message: "Role name is required" });
+    if (!trimmedName) {
+      return res.status(400).json({ message: "Role name is required" });
+    }
 
-    const { data: existing } = await supabase
+    const normalizedType = VALID_ROLE_TYPES.has(type) ? type : "Employee";
+
+    const { data: existing, error: existingErr } = await supabase
       .from("roles")
       .select("id")
-      .eq("name", name.trim())
+      .ilike("name", trimmedName)
       .maybeSingle();
 
-    if (existing) return res.status(400).json({ message: "Role already exists" });
+    if (existingErr) {
+      console.error("Check existing role error:", existingErr.message);
+      return res.status(500).json({ message: "Failed to validate role name" });
+    }
 
-    let insertPayload = {
-      name: name.trim(),
-      type: type || "Employee",
+    if (existing) {
+      return res.status(400).json({ message: "Role already exists" });
+    }
+
+    const insertPayload = {
+      name: trimmedName,
+      type: normalizedType,
     };
     if (reportsTo) {
       insertPayload.reports_to = reportsTo;
@@ -69,12 +111,12 @@ export const createRole = async (req, res) => {
       .select()
       .single();
 
-    if (error) {
+    if (error && /column .* does not exist/i.test(error.message || "")) {
       console.warn("Create role initial attempt failed, attempting fallback:", error.message);
       // Fallback if 'type' or 'reports_to' columns are missing in Supabase roles table
       const fallbackResult = await supabase
         .from("roles")
-        .insert([{ name: name.trim() }])
+        .insert([{ name: trimmedName }])
         .select()
         .single();
 
@@ -84,10 +126,17 @@ export const createRole = async (req, res) => {
 
     if (error) {
       console.error("Create role error:", error.message);
-      return res.status(500).json({ message: error.message || "Failed to create role" });
+      return res.status(400).json({ message: error.message || "Failed to create role" });
     }
 
-    res.json({ message: "Role created", data: formatRoleRecord(role) });
+    const formatted = formatRoleRecord(role);
+    emitSecurityRealtimeEvent({
+      eventName: "ROLE_EVENT",
+      type: "ROLE_CREATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime role create emit failed:", e));
+
+    res.status(201).json({ message: "Role created", data: formatted });
   } catch (err) {
     console.error("Create role error:", err);
     res.status(500).json({ message: "Failed to create role", error: err.message });
@@ -104,38 +153,100 @@ export const updateRole = async (req, res) => {
     const { id } = req.params;
     const { name, type, reportsTo } = req.body || {};
 
+    const trimmedName = typeof name === "string" ? name.trim() : undefined;
+    if (name !== undefined && !trimmedName) {
+      return res.status(400).json({ message: "Role name cannot be empty" });
+    }
+
+    if (trimmedName) {
+      const { data: duplicate } = await supabase
+        .from("roles")
+        .select("id")
+        .ilike("name", trimmedName)
+        .neq("id", id)
+        .maybeSingle();
+
+      if (duplicate) {
+        return res.status(400).json({ message: "Another role with this name already exists" });
+      }
+    }
+
+    if (reportsTo !== undefined && reportsTo !== null) {
+      if (String(reportsTo) === String(id)) {
+        return res.status(400).json({ message: "A role cannot report to itself" });
+      }
+      const createsCycle = await wouldCreateHierarchyCycle(id, reportsTo);
+      if (createsCycle) {
+        return res.status(400).json({ message: "Invalid hierarchy: circular reporting is not allowed" });
+      }
+    }
+
+    const { data: existingRole } = await supabase
+      .from("roles")
+      .select("id, name")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (!existingRole) {
+      return res.status(404).json({ message: "Role not found" });
+    }
+
     const updatePayload = { updated_at: new Date().toISOString() };
-    if (name) updatePayload.name = name.trim();
-    if (type) updatePayload.type = type;
-    if (reportsTo !== undefined) updatePayload.reports_to = reportsTo;
+    if (trimmedName) updatePayload.name = trimmedName;
+    if (type !== undefined) {
+      if (!VALID_ROLE_TYPES.has(type)) {
+        return res.status(400).json({ message: "Invalid role type. Must be Employee or Manager" });
+      }
+      updatePayload.type = type;
+    }
+    if (reportsTo !== undefined) updatePayload.reports_to = reportsTo || null;
 
     let { data: role, error } = await supabase
       .from("roles")
       .update(updatePayload)
       .eq("id", id)
       .select()
-      .single();
+      .maybeSingle();
 
-    if (error && (type || reportsTo !== undefined)) {
+    if (error && (type || reportsTo !== undefined) && /column .* does not exist/i.test(error.message || "")) {
       console.warn("Update role initial attempt failed, attempting fallback without hierarchy columns:", error.message);
       const fallbackPayload = { updated_at: new Date().toISOString() };
-      if (name) fallbackPayload.name = name.trim();
+      if (trimmedName) fallbackPayload.name = trimmedName;
       const fallbackResult = await supabase
         .from("roles")
         .update(fallbackPayload)
         .eq("id", id)
         .select()
-        .single();
+        .maybeSingle();
 
       role = fallbackResult.data;
       error = fallbackResult.error;
     }
 
-    if (error || !role) {
-      return res.status(404).json({ message: "Role not found or update failed", error: error?.message });
+    if (error) {
+      return res.status(400).json({ message: error.message || "Failed to update role" });
     }
 
-    res.json({ message: "Role updated", data: formatRoleRecord(role) });
+    if (!role) {
+      return res.status(404).json({ message: "Role not found" });
+    }
+
+    // Keep admins.role synchronized if the role was renamed
+    if (trimmedName && existingRole.name && trimmedName !== existingRole.name) {
+      await supabase
+        .from("admins")
+        .update({ role: trimmedName, updated_at: new Date().toISOString() })
+        .eq("role", existingRole.name);
+    }
+
+    const formatted = formatRoleRecord(role);
+    emitSecurityRealtimeEvent({
+      eventName: "ROLE_EVENT",
+      type: "ROLE_UPDATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime role update emit failed:", e));
+
+    res.json({ message: "Role updated", data: formatted });
   } catch (err) {
     console.error("Update role error:", err);
     res.status(500).json({ message: "Failed to update role", error: err.message });
@@ -151,6 +262,28 @@ export const deleteRole = async (req, res) => {
 
     const { id } = req.params;
 
+    const { data: targetRole } = await supabase
+      .from("roles")
+      .select("id, name")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (!targetRole) {
+      return res.status(404).json({ message: "Role not found" });
+    }
+
+    const { data: assignedAdmins } = await supabase
+      .from("admins")
+      .select("id")
+      .eq("role", targetRole.name)
+      .limit(1);
+
+    if (assignedAdmins && assignedAdmins.length > 0) {
+      return res.status(400).json({
+        message: `Cannot delete role "${targetRole.name}" because users are still assigned to it. Please reassign them first.`,
+      });
+    }
+
     const { data: children } = await supabase
       .from("roles")
       .select("id")
@@ -162,12 +295,28 @@ export const deleteRole = async (req, res) => {
       });
     }
 
-    const { error } = await supabase.from("roles").delete().eq("id", id);
+    const { data: deleted, error } = await supabase
+      .from("roles")
+      .delete()
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+
     if (error) {
-      return res.status(500).json({ message: "Failed to delete role" });
+      return res.status(500).json({ message: error.message || "Failed to delete role" });
     }
 
-    res.json({ message: "Role deleted" });
+    if (!deleted) {
+      return res.status(404).json({ message: "Role not found" });
+    }
+
+    emitSecurityRealtimeEvent({
+      eventName: "ROLE_EVENT",
+      type: "ROLE_DELETED",
+      id: deleted.id,
+    }).catch((e) => console.error("Realtime role delete emit failed:", e));
+
+    res.json({ message: "Role deleted", id: deleted.id });
   } catch (err) {
     console.error("Delete role error:", err);
     res.status(500).json({ message: "Failed to delete role" });

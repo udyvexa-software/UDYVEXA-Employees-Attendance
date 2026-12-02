@@ -19,7 +19,7 @@ router.get("/verify", verifyAuth, (req, res) => {
   res.json({ message: "Token is valid", admin: req.admin });
 });
 
-// 🚪 Logout route
-router.post("/logout", verifyAuth, logout);
+// 🚪 Logout route (always allow clearing auth cookie even if token expired)
+router.post("/logout", logout);
 
 export default router;

@@ -39,13 +39,34 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
       axios
         .get("/tasks")
         .then((res) => {
-          const list = Array.isArray(res.data) ? res.data : [];
+          const list = Array.isArray(res.data) ? res.data : (res.data?.data || []);
           const found = list.find((t) => String(t._id) === String(task._id));
           if (found) setInternalTask(found);
         })
         .catch(() => {});
     }
   }, [task]);
+
+  // Polling every 3 seconds for real-time messages when modal is open
+  useEffect(() => {
+    if (!isOpen || !internalTask?._id) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await axios.get("/tasks");
+        const tasksList = Array.isArray(res.data) ? res.data : (res.data?.data || []);
+        const updated = tasksList.find((t) => String(t._id) === String(internalTask._id));
+        if (updated && updated.requests?.length !== internalTask.requests?.length) {
+          setInternalTask(updated);
+          if (onTaskUpdated) onTaskUpdated(updated);
+        }
+      } catch (err) {
+        console.error("Polling error in task details chat:", err);
+      }
+    }, 3000);
+
+    return () => clearInterval(interval);
+  }, [isOpen, internalTask?._id, internalTask?.requests?.length, onTaskUpdated]);
 
   const scrollToBottom = () => {
     setTimeout(() => {
@@ -69,7 +90,9 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
       } catch {
         try {
           await axios.put(`/tasks/${internalTask._id}/requests/mark-read`);
-        } catch {}
+        } catch (err) {
+          console.error("Fallback mark-read failed:", err);
+        }
       }
       window.dispatchEvent(
         new CustomEvent("taskRequestsRead", { detail: { taskId: internalTask._id } })

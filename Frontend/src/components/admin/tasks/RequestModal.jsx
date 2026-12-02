@@ -25,19 +25,13 @@ const RequestModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
     setInternalTask(task);
     if (task?._id && (!task.title || !task.requests)) {
       axios
-        .get("/tasks/assigned")
+        .get("/tasks")
         .then((res) => {
-          const list = Array.isArray(res.data) ? res.data : [];
+          const list = Array.isArray(res.data) ? res.data : (res.data?.data || []);
           const found = list.find((t) => String(t._id) === String(task._id));
           if (found) setInternalTask(found);
         })
-        .catch(() => {
-          axios.get("/tasks").then((res) => {
-            const list = Array.isArray(res.data) ? res.data : [];
-            const found = list.find((t) => String(t._id) === String(task._id));
-            if (found) setInternalTask(found);
-          }).catch(() => {});
-        });
+        .catch(() => {});
     }
   }, [task]);
 
@@ -64,7 +58,9 @@ const RequestModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
       } catch {
         try {
           await axios.put(`/tasks/${internalTask._id}/requests/mark-read`);
-        } catch {}
+        } catch (err) {
+          console.error("Fallback mark-read failed:", err);
+        }
       }
       window.dispatchEvent(
         new CustomEvent("taskRequestsRead", { detail: { taskId: internalTask._id } })
@@ -81,7 +77,7 @@ const RequestModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
     const interval = setInterval(async () => {
       try {
         const res = await axios.get("/tasks");
-        const tasksList = Array.isArray(res.data) ? res.data : [];
+        const tasksList = Array.isArray(res.data) ? res.data : (res.data?.data || []);
         const updated = tasksList.find((t) => String(t._id) === String(internalTask._id));
         if (updated && updated.requests?.length !== internalTask.requests?.length) {
           setInternalTask(updated);

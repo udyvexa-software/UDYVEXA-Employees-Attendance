@@ -217,6 +217,12 @@ export const updatePayrollMember = async (req, res) => {
 
     const salaryVal = Number(basicSalary ?? baseSalary ?? 0);
 
+    const { data: existingMember } = await supabase
+      .from("payroll_members")
+      .select("allowances")
+      .eq("id", id)
+      .maybeSingle();
+
     const detailsObj = {
       employeeCode: employeeCode || "",
       pan: pan || "",
@@ -225,6 +231,7 @@ export const updatePayrollMember = async (req, res) => {
       gender: gender || "Male",
       bank: bank || "",
       accountNumber: accountNumber || "",
+      name: existingMember?.allowances?.details?.name || "",
     };
 
     const mergedAllowances = {
@@ -296,7 +303,13 @@ export const deletePayrollMember = async (req, res) => {
 
 export const createPayslip = async (req, res) => {
   try {
-    const { payrollMemberId, ...payslipData } = req.body;
+    const { payrollMemberId, ...payslipData } = req.body || {};
+    if (!payrollMemberId) {
+      return res.status(400).json({ message: "payrollMemberId is required" });
+    }
+    if (!payslipData.month || !/^\d{4}-\d{2}$/.test(String(payslipData.month))) {
+      return res.status(400).json({ message: "Valid month (YYYY-MM) is required" });
+    }
 
     const { data: member } = await supabase
       .from("payroll_members")
@@ -339,16 +352,39 @@ export const getPayslips = async (req, res) => {
 
     if (error) throw error;
 
+    const missingAdminIds = Array.from(
+      new Set(
+        (members || [])
+          .filter((pm) => !pm.admin && pm.admin_id)
+          .map((pm) => pm.admin_id)
+      )
+    );
+
+    let adminMap = {};
+    if (missingAdminIds.length > 0) {
+      const { data: adminsData } = await supabase
+        .from("admins")
+        .select("id, name, email")
+        .in("id", missingAdminIds);
+      (adminsData || []).forEach((adm) => {
+        adminMap[adm.id] = adm;
+      });
+    }
+
     const payslips = [];
     (members || []).forEach((m) => {
-      const ps = Array.isArray(m.payslips) ? m.payslips : [];
+      const copy = !m.admin && adminMap[m.admin_id] ? { ...m, admin: adminMap[m.admin_id] } : m;
+      const ps = Array.isArray(copy.payslips) ? copy.payslips : [];
+      const formattedMember = formatPayrollMember(copy);
       ps.forEach((p) => {
         payslips.push({
           ...p,
-          payrollMemberId: formatPayrollMember(m),
+          payrollMemberId: formattedMember,
         });
       });
     });
+
+    payslips.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 
     res.json(payslips);
   } catch (error) {

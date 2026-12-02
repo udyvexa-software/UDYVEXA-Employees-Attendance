@@ -1,4 +1,4 @@
-import axios from "axios";
+import axios from "../../../axiosConfig";
 import { utils, writeFile } from "xlsx";
 import { calculateSummary } from "./calculateSummary";
 import { isTimeBefore } from "./dateHelpers";
@@ -198,6 +198,9 @@ export default async function exportFullExcel({
   utils.book_append_sheet(wb, sheet2, "Individuals");
   utils.book_append_sheet(wb, sheet3, "Raw-Logs");
 
-  const fileName = `Attendance-Report-${selected === "all" ? "All" : selectedOption?.label}-${month}.xlsx`;
+  const safeLabel = String(selectedOption?.label || "Staff")
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .replace(/_+/g, "_");
+  const fileName = `Attendance-Report-${selected === "all" ? "All" : safeLabel}-${month}.xlsx`;
   writeFile(wb, fileName);
 }

@@ -71,7 +71,13 @@ export const printComponent = (component) => {
     const root = ReactDOM.createRoot(printRoot);
     root.render(component);
 
-    const triggerPrint = async () => {
+    const waitForContentAndPrint = async () => {
+      // Wait for React 18/19 createRoot async render to commit into printRoot
+      for (let i = 0; i < 40; i++) {
+        if (printRoot.childElementCount > 0) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+
       try {
         if (printWindow.document.fonts && printWindow.document.fonts.ready) {
           await printWindow.document.fonts.ready;
@@ -94,18 +100,24 @@ export const printComponent = (component) => {
       printWindow.requestAnimationFrame(() => {
         printWindow.requestAnimationFrame(() => {
           setTimeout(() => {
+            printWindow.onafterprint = () => {
+              try {
+                printWindow.close();
+              } catch {
+                // ignore
+              }
+            };
             printWindow.focus();
             printWindow.print();
-            printWindow.close();
-          }, 300);
+          }, 250);
         });
       });
     };
 
     if (printWindow.document.readyState === "complete") {
-      triggerPrint();
+      waitForContentAndPrint();
     } else {
-      printWindow.onload = triggerPrint;
+      printWindow.onload = waitForContentAndPrint;
     }
   });
 };

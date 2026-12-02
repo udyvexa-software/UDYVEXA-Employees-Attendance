@@ -99,7 +99,13 @@ export const extractCloudinaryPublicId = (ref) => {
 
   // Format 2: https://res.cloudinary.com/<cloud>/raw/upload/v<version>/<public_id>
   // or https://res.cloudinary.com/<cloud>/image/upload/v<version>/<public_id>
-  const match = ref.match(/\/upload\/(?:v\d+\/)?(.+?)(?:\.[a-zA-Z0-9]+)?$/);
+  if (ref.includes("/raw/upload/")) {
+    const rawMatch = ref.match(/\/raw\/upload\/(?:v\d+\/)?(.+?)(?:\?.*)?$/);
+    if (rawMatch && rawMatch[1]) {
+      return rawMatch[1];
+    }
+  }
+  const match = ref.match(/\/upload\/(?:v\d+\/)?(.+?)(?:\.[a-zA-Z0-9]+)?(?:\?.*)?$/);
   if (match && match[1]) {
     return match[1];
   }
@@ -362,14 +368,17 @@ export const getCloudinaryDocumentView = async (documentRef) => {
     secure: true,
   });
 
-  const downloadUrl = cloudinary.utils.url(publicId, {
+  const downloadOptions = {
     resource_type: resourceType,
     type: "upload",
     sign_url: true,
     expires_at: expiresAt,
-    flags: `attachment:${fileName.replace(/\.[a-zA-Z0-9]+$/i, "")}`,
     secure: true,
-  });
+  };
+  if (resourceType !== "raw") {
+    downloadOptions.flags = `attachment:${fileName.replace(/\.[a-zA-Z0-9]+$/i, "")}`;
+  }
+  const downloadUrl = cloudinary.utils.url(publicId, downloadOptions);
 
   return {
     publicId,

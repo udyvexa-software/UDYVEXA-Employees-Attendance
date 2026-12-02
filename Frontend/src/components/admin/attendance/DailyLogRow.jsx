@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Eye } from "lucide-react";
 import { calculateSummary } from "./calculateSummary";
 import { safeDate } from "./normalizeTimestamp";
 import StatusBadge from "./StatusBadge";
@@ -57,40 +57,46 @@ export default function DailyLogRow({ dailyLog, isAllStaff, staffList = [] }) {
     <>
       <tr
         onClick={() => setIsOpen(!isOpen)}
-        className="border-b border-slate-200 hover:bg-slate-50 cursor-pointer transition-colors"
+        className="border-b border-slate-100 hover:bg-sky-50/40 cursor-pointer transition-colors"
       >
         {isAllStaff && (
-          <td className="p-4 font-medium text-slate-800">
+          <td className="p-4 font-semibold text-slate-900">
             {staffName}
           </td>
         )}
-        <td className="p-4 font-medium text-slate-800">{dailyLog.date}</td>
+        <td className="p-4 text-slate-700 font-medium">{dailyLog.date}</td>
         <td className="p-4">
           <StatusBadge status={summary.status} />
         </td>
-        <td className="p-4 text-slate-600">
+        <td className="p-4 text-slate-600 font-mono text-xs">
           {summary.clockIn ?
             summary.clockIn.toLocaleTimeString("en-IN", {
               timeZone: "Asia/Kolkata",
             })
           : "—"}
         </td>
-        <td className="p-4 text-slate-600">
+        <td className="p-4 text-slate-600 font-mono text-xs">
           {summary.clockOut ?
             summary.clockOut.toLocaleTimeString("en-IN", {
               timeZone: "Asia/Kolkata",
             })
           : "—"}
         </td>
-        <td className="p-4 font-medium text-slate-800">
+        <td className="p-4 font-semibold text-slate-800 tabular-nums">
           {summary.totalHours.toFixed(2)} hrs
         </td>
         <td className="p-4 text-right">
-          <ChevronDown
-            className={`w-5 h-5 text-slate-400 transition-transform ${
-              isOpen ? "rotate-180" : ""
-            }`}
-          />
+          <button
+            type="button"
+            className="w-8 h-8 rounded-full bg-sky-50 hover:bg-sky-100 text-[#018ffc] inline-flex items-center justify-center transition shadow-2xs cursor-pointer"
+            title="Toggle Details"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsOpen(!isOpen);
+            }}
+          >
+            <Eye className="w-4 h-4" />
+          </button>
         </td>
       </tr>
 
@@ -98,7 +104,7 @@ export default function DailyLogRow({ dailyLog, isAllStaff, staffList = [] }) {
         <tr className="bg-slate-50">
           <td colSpan={isAllStaff ? 7 : 6} className="p-4">
             <div className="space-y-3">
-              {[...dailyLog.logs]
+              {(Array.isArray(dailyLog.logs) ? [...dailyLog.logs] : [])
                 .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
                 .map((log, i) => (
                   <div

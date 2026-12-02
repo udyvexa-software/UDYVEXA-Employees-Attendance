@@ -5,6 +5,8 @@ import { X, FileText, Check } from "lucide-react";
 const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
   const [members, setMembers] = useState([]);
   const [selectedMember, setSelectedMember] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
   const [payslipData, setPayslipData] = useState({
     totalDays: 30,
     payableDays: 30,
@@ -13,16 +15,31 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
 
   useEffect(() => {
     if (isOpen) {
+      setError("");
       axios
         .get("/payroll/members")
-        .then((res) => setMembers(res.data))
-        .catch((err) => console.error(err));
+        .then((res) => setMembers(Array.isArray(res.data) ? res.data : []))
+        .catch((err) => {
+          console.error(err);
+          setError("Failed to load payroll members.");
+        });
     }
   }, [isOpen]);
 
   const handleGenerate = () => {
+    if (submitting) return;
     const memberData = members.find((m) => m._id === selectedMember);
     if (!memberData) return;
+
+    const totalDays = Number(payslipData.totalDays);
+    const payableDays = Number(payslipData.payableDays);
+    if (isNaN(totalDays) || totalDays <= 0 || isNaN(payableDays) || payableDays < 0 || payableDays > totalDays) {
+      setError("Payable days must be between 0 and Total days.");
+      return;
+    }
+
+    setError("");
+    setSubmitting(true);
 
     const varAllowance = Number(payslipData.variableAllowance) || 0;
     const gross =
@@ -35,11 +52,17 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
       (Number(memberData.incomeTax) || 0);
     const net = gross - totalDeductions;
 
+    const istMonth = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+    }).format(new Date()).slice(0, 7);
+
     const finalPayslip = {
       payrollMemberId: selectedMember,
-      month: new Date().toISOString().slice(0, 7), // YYYY-MM
-      totalDays: Number(payslipData.totalDays) || 30,
-      payableDays: Number(payslipData.payableDays) || 30,
+      month: istMonth, // YYYY-MM (IST)
+      totalDays,
+      payableDays,
       earnings: [
         { label: "Basic Salary", amount: memberData.basicSalary || 0 },
         {
@@ -66,7 +89,13 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
         onPayslipGenerated();
         onClose();
       })
-      .catch((err) => console.error(err));
+      .catch((err) => {
+        console.error(err);
+        setError(err.response?.data?.message || "Failed to generate payslip.");
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
   };
 
   if (!isOpen) return null;
@@ -93,6 +122,11 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
 
         {/* BODY */}
         <div className="p-6 space-y-4">
+          {error && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-xs font-medium">
+              {error}
+            </div>
+          )}
           <div>
             <label className="text-xs font-semibold text-slate-700 block mb-1">
               Select Payroll Member <span className="text-red-500">*</span>
@@ -203,10 +237,10 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
             <button
               type="button"
               onClick={handleGenerate}
-              disabled={!selectedMember}
+              disabled={!selectedMember || submitting}
               className="px-5 py-2 bg-green-600 text-white rounded-lg text-sm font-semibold hover:bg-green-700 transition-colors shadow-sm disabled:opacity-50 flex items-center gap-1.5"
             >
-              <Check className="w-4 h-4" /> Add Payslip
+              <Check className="w-4 h-4" /> {submitting ? "Generating..." : "Add Payslip"}
             </button>
           </div>
         </div>

@@ -13,15 +13,12 @@ import {
 
 const router = express.Router();
 
-// Middleware to check for Supreme Admin role or Payroll permission
+// Middleware to check for Supreme Admin role
 const canAccessPayroll = (req, res, next) => {
-  if (
-    req.admin &&
-    (req.admin.role === "Supreme" || req.admin.permissions?.payroll)
-  ) {
+  if (req.admin && req.admin.role === "Supreme") {
     next();
   } else {
-    res.status(403).json({ message: "Access denied. Insufficient permissions." });
+    res.status(403).json({ message: "Access denied. Supreme admin access required." });
   }
 };
 

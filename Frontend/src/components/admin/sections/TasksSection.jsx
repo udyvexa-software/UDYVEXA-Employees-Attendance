@@ -16,14 +16,18 @@ import {
   Send,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
+  ClipboardCheck,
+  CheckCircle2,
+  Zap,
+  ArrowRight,
+  X,
 } from "lucide-react";
 import CreateTaskModal from "../tasks/CreateTaskModal";
 import RequestModal from "../tasks/RequestModal";
 import TaskDetailsModal from "../tasks/TaskDetailsModal";
 import DeleteTaskModal from "../modals/DeleteTaskModal";
 import SearchableDropdown from "../attendance/SearchableDropdown";
-import { DotLottieReact } from "@lottiefiles/dotlottie-react";
-import boo from "../../../assets/lottiefiles/empty_ghost.lottie";
 import CreateDailyUpdateModal from "../tasks/CreateDailyUpdateModal";
 import { utils, writeFile } from "xlsx";
 
@@ -121,11 +125,11 @@ const TasksSection = ({
   const [createdTasks, setCreatedTasks] = useState(() => ensureArray(initialCache?.createdTasks));
   const [dailyUpdates, setDailyUpdates] = useState(() => ensureArray(initialCache?.dailyUpdates));
   const [loading, setLoading] = useState(!hasCache);
-  const [refreshing, setRefreshing] = useState(hasCache);
+  const [, setRefreshing] = useState(hasCache);
   const [subordinates, setSubordinates] = useState(() => ensureArray(initialCache?.subordinates));
   const [isManager, setIsManager] = useState(() => initialCache?.isManager || false);
   const [admins, setAdmins] = useState(() => ensureArray(initialCache?.admins));
-  const [userIdToNameMap, setUserIdToNameMap] = useState(() => initialCache?.userIdToNameMap || {});
+  const [, setUserIdToNameMap] = useState(() => initialCache?.userIdToNameMap || {});
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
@@ -156,24 +160,37 @@ const TasksSection = ({
     role === "Supreme" ? "assignTasks" : "assignedTasks"
   );
   const [assignedStatusFilter, setAssignedStatusFilter] = useState("Pending");
+  const [assignedSearchQuery, setAssignedSearchQuery] = useState("");
 
   const displayAssignedTasks = useMemo(() => {
     const taskList = ensureArray(tasks);
+    const q = assignedSearchQuery.toLowerCase().trim();
     return taskList.filter((task) => {
-      if (assignedStatusFilter === "All") return true;
-      return task?.status === assignedStatusFilter;
+      const statusOk =
+        assignedStatusFilter === "All" || task?.status === assignedStatusFilter;
+      if (!statusOk) return false;
+      if (!q) return true;
+      const title = (task?.title || "").toLowerCase();
+      const desc = (task?.description || "").toLowerCase();
+      const assigner = (task?.assignedBy?.name || "").toLowerCase();
+      return title.includes(q) || desc.includes(q) || assigner.includes(q);
     });
-  }, [tasks, assignedStatusFilter]);
+  }, [tasks, assignedStatusFilter, assignedSearchQuery]);
 
   const activeModalTaskRef = useRef(null);
+  const lastAutoOpenedTaskRef = useRef(null);
 
   useEffect(() => {
-    if (selectedTask) {
+    const taskId = selectedTask?._id || selectedTask?.id;
+    if (taskId && lastAutoOpenedTaskRef.current !== selectedTask) {
+      lastAutoOpenedTaskRef.current = selectedTask;
       if (role === "Supreme") {
         openDetailsModal(selectedTask);
       } else {
         openRequestModal(selectedTask);
       }
+    } else if (!selectedTask) {
+      lastAutoOpenedTaskRef.current = null;
     }
   }, [selectedTask, role]);
 
@@ -347,8 +364,16 @@ const TasksSection = ({
           setCreatedTasks((prev) => prev.filter((t) => String(t._id || t.id) !== deletedId));
         } else {
           // TASK_CREATED, TASK_UPDATED, TASK_DELIVERED
-          setTasks((prev) => upsertTask(prev, task));
-          setCreatedTasks((prev) => upsertTask(prev, task));
+          const assignedToId = String(task.assignedTo?._id || task.assignedTo?.id || task.assignedTo || "");
+          const assignedById = String(task.assignedBy?._id || task.assignedBy?.id || task.assignedBy || "");
+          const myId = String(userId);
+
+          if (role === "Supreme" || (assignedToId === myId && task.status !== "SCHEDULED")) {
+            setTasks((prev) => upsertTask(prev, task));
+          }
+          if (assignedById === myId) {
+            setCreatedTasks((prev) => upsertTask(prev, task));
+          }
         }
       })
       .subscribe((status) => {
@@ -382,16 +407,19 @@ const TasksSection = ({
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         console.log("[REALTIME] Tab became active, reconciling task state...");
-        axios.get("/tasks").then((res) => {
-          const fetched = ensureArray(res.data);
-          setTasks((prev) => {
-            let updated = [...prev];
-            fetched.forEach((t) => {
-              updated = upsertTask(updated, t);
-            });
-            return updated;
-          });
-        }).catch(() => {});
+        if (role === "Supreme") {
+          axios.get("/tasks").then((res) => {
+            setTasks(ensureArray(res.data));
+          }).catch(() => {});
+        } else {
+          Promise.all([
+            axios.get("/tasks?type=assigned_to"),
+            axios.get("/tasks?type=assigned_by"),
+          ]).then(([assignedRes, createdRes]) => {
+            setTasks(ensureArray(assignedRes.data));
+            setCreatedTasks(ensureArray(createdRes.data));
+          }).catch(() => {});
+        }
       }
     };
 
@@ -480,7 +508,8 @@ const TasksSection = ({
         task._id === updatedTask._id ? updatedTask : task
       )
     );
-    if (isDetailsModalOpen) {
+    if (isDetailsModalOpen && setSelectedTask) {
+      lastAutoOpenedTaskRef.current = updatedTask;
       setSelectedTask(updatedTask);
     }
   };
@@ -514,6 +543,7 @@ const TasksSection = ({
   };
 
   const handleStatusChange = async (taskId, newStatus) => {
+    const previousTasks = tasks;
     try {
       setTasks(
         tasks.map((task) =>
@@ -523,6 +553,8 @@ const TasksSection = ({
       await axios.put(`/tasks/${taskId}/status`, { status: newStatus });
     } catch (err) {
       console.error("Failed to update task status", err);
+      setTasks(previousTasks);
+      alert(err.response?.data?.message || "Failed to update task status.");
     }
   };
 
@@ -641,7 +673,6 @@ const TasksSection = ({
     activeModalTaskRef.current = task._id;
     setIsDetailsModalOpen(false);
     setCurrentRequestTask(task);
-    if (setSelectedTask) setSelectedTask(task);
     setIsRequestModalOpen(true);
     window.dispatchEvent(
       new CustomEvent("taskRequestsRead", { detail: { taskId: task._id } })
@@ -663,7 +694,6 @@ const TasksSection = ({
           prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
         );
         setCurrentRequestTask(updatedTask);
-        if (setSelectedTask) setSelectedTask(updatedTask);
       }
     } catch (err) {
       console.error("Failed to mark requests as read", err);
@@ -674,7 +704,10 @@ const TasksSection = ({
     if (!task) return;
     activeModalTaskRef.current = task._id;
     setIsRequestModalOpen(false);
-    if (setSelectedTask) setSelectedTask(task);
+    if (setSelectedTask) {
+      lastAutoOpenedTaskRef.current = task;
+      setSelectedTask(task);
+    }
     setIsDetailsModalOpen(true);
     window.dispatchEvent(
       new CustomEvent("taskRequestsRead", { detail: { taskId: task._id } })
@@ -695,7 +728,10 @@ const TasksSection = ({
         setCreatedTasks((prevTasks) =>
           prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
         );
-        if (setSelectedTask) setSelectedTask(updatedTask);
+        if (setSelectedTask) {
+          lastAutoOpenedTaskRef.current = updatedTask;
+          setSelectedTask(updatedTask);
+        }
       }
     } catch (err) {
       console.error("Failed to mark requests as read", err);
@@ -719,23 +755,29 @@ const TasksSection = ({
 
 
 
-  // --- SUPREME OR MANAGER "ASSIGN TASK" VIEW ---
-  // Reusable component for the Assign Task table
-  const AssignTaskView = () => (
+  const assignTaskDropdownOptions = useMemo(() => {
+    if (role === "Supreme") return admins;
+    return [
+      { value: "all", label: "All Staff" },
+      ...subordinates.map((s) => ({ value: s._id, label: s.name })),
+    ];
+  }, [role, admins, subordinates]);
+
+  const assignTaskViewNode = (
     <div>
       <button
         onClick={() => setIsCreateModalOpen(true)}
-        className="w-full md:w-auto flex items-center justify-center gap-2 bg-indigo-600 text-white px-5 py-2.5 rounded-lg shadow-md hover:bg-indigo-700 transition mb-6"
+        className="w-full md:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white px-5 py-2.5 rounded-full shadow-sm shadow-blue-500/25 transition-all mb-6 cursor-pointer font-semibold text-sm"
       >
-        <Plus size={20} />
+        <Plus size={18} />
         <span>Create New Task</span>
       </button>
       {/* Filters */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 p-4 bg-slate-50 rounded-lg border">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
         <div className="relative">
           <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-            size={20}
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+            size={18}
           />
           <input
             id="task-search-input"
@@ -744,12 +786,12 @@ const TasksSection = ({
             placeholder="Search by title or description..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-300"
+            className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#018ffc]/20 focus:border-[#018ffc] outline-none text-sm transition-all"
           />
         </div>
         <div>
           <SearchableDropdown
-            options={role === "Supreme" ? admins : subordinates.map(s => ({ value: s._id, label: s.name }))}
+            options={assignTaskDropdownOptions}
             value={selectedAdmin}
             onChange={setSelectedAdmin}
             placeholder="Filter by staff member..."
@@ -792,9 +834,12 @@ const TasksSection = ({
               ))
             ) : (
               filteredTasks.map((task) => {
-              const unreadRequests = (task.requests || []).filter(
-                (req) => !req.read
-              ).length;
+              const myIdStr = String(admin?._id || admin?.id || "");
+              const unreadRequests = (task.requests || []).filter((req) => {
+                const reqUserId = String(req.requestedBy?._id || req.requestedBy?.id || req.requestedBy || "");
+                if (myIdStr && reqUserId === myIdStr) return false;
+                return role === "Supreme" ? !req.readBySupreme : !req.readByNormal;
+              }).length;
 
               const assignerName = typeof task.assignedBy === "object" ? task.assignedBy.name : (task.assignedBy || "Supreme Admin");
               const commentText = task.latestComment || (task.requests && task.requests.length > 0 ? task.requests[task.requests.length - 1]?.message : "No comments");
@@ -802,6 +847,7 @@ const TasksSection = ({
               const canDelete =
                 role === "Supreme" ||
                 role === "Manager" ||
+                isManager ||
                 String(task.assignedBy?._id || task.assignedBy?.id) === String(admin?._id || admin?.id);
 
               const isScheduled = task.deliveryType === "scheduled" || task.status === "SCHEDULED";
@@ -935,32 +981,56 @@ const TasksSection = ({
           existingUpdate={editingUpdate}
         />
 
-        <header className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
-          <h1 className="text-3xl font-bold text-slate-800">Task Management</h1>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setActiveTab("assignTasks")}
-              className={`px-4 py-2 rounded-lg ${
-                activeTab === "assignTasks"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-200 text-slate-800"
-              }`}
-            >
-              Assign Tasks
-            </button>
-            <button
-              onClick={() => setActiveTab("dailyUpdates")}
-              className={`px-4 py-2 rounded-lg ${
-                activeTab === "dailyUpdates"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-200 text-slate-800"
-              }`}
-            >
-              Daily Updates
-            </button>
+        {/* Hero Header Banner */}
+        <div className="bg-gradient-to-r from-sky-50/90 via-blue-50/40 to-white rounded-3xl p-6 border border-sky-100 shadow-xs relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-6">
+          <div className="flex items-center gap-4 relative z-10">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#018ffc] to-[#005bb5] text-white flex items-center justify-center shadow-lg shadow-blue-500/30 shrink-0">
+              <ClipboardList className="w-7 h-7" />
+            </div>
+            <div>
+              <h2 className="text-2xl font-black text-slate-900 tracking-tight">
+                Task Management & Workflows
+              </h2>
+              <p className="text-sm text-slate-500 mt-0.5 font-normal">
+                Assign deliverables, track status milestones, and audit daily updates
+              </p>
+            </div>
           </div>
-        </header>
-        {activeTab === "assignTasks" && <AssignTaskView />}
+
+          <div className="hidden lg:flex flex-col items-end relative z-10 text-right pr-2">
+            <span className="text-xs font-bold text-slate-800 tracking-wide">
+              Productivity & Execution
+            </span>
+            <span className="text-[11px] text-sky-600 font-medium">
+              UDYVEXA Operations Engine
+            </span>
+          </div>
+        </div>
+
+        {/* Pill Tabs (Image 2 style) */}
+        <div className="bg-white rounded-2xl p-1.5 shadow-2xs border border-slate-200/80 inline-flex gap-2 mb-6">
+          <button
+            onClick={() => setActiveTab("assignTasks")}
+            className={`py-2 px-5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+              activeTab === "assignTasks"
+                ? "bg-[#018ffc] text-white shadow-md shadow-blue-500/25"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-medium"
+            }`}
+          >
+            Assign Tasks
+          </button>
+          <button
+            onClick={() => setActiveTab("dailyUpdates")}
+            className={`py-2 px-5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+              activeTab === "dailyUpdates"
+                ? "bg-[#018ffc] text-white shadow-md shadow-blue-500/25"
+                : "text-slate-600 hover:text-slate-900 hover:bg-slate-100 font-medium"
+            }`}
+          >
+            Daily Updates
+          </button>
+        </div>
+        {activeTab === "assignTasks" && assignTaskViewNode}
         {activeTab === "dailyUpdates" && (
           <div>
             <div className="bg-white rounded-2xl p-5 shadow-sm border mb-6 relative z-20 overflow-visible">
@@ -1010,7 +1080,7 @@ const TasksSection = ({
                   </div>
                   <button
                     onClick={handleExport}
-                    className="px-4 py-3 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 transition-all cursor-pointer shrink-0"
+                    className="px-5 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white rounded-full flex items-center gap-2 shadow-sm shadow-blue-500/25 transition-all cursor-pointer shrink-0 font-semibold text-xs sm:text-sm"
                   >
                     <FileDown className="w-4 h-4" />
                     <span>Export</span>
@@ -1019,30 +1089,30 @@ const TasksSection = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-200">
+            <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-2xs">
               <table className="w-full text-sm">
-                <thead className="bg-slate-100 text-slate-600">
+                <thead className="bg-sky-50/60 text-slate-600 border-b border-slate-100">
                   <tr>
-                    <th className="p-3 text-left font-semibold">Date</th>
-                    <th className="p-3 text-left font-semibold">Name</th>
-                    <th className="p-3 text-left font-semibold">
+                    <th className="p-3 text-left font-semibold text-xs uppercase tracking-wider">Date</th>
+                    <th className="p-3 text-left font-semibold text-xs uppercase tracking-wider">Name</th>
+                    <th className="p-3 text-left font-semibold text-xs uppercase tracking-wider">
                       Assigned By
                     </th>
-                    <th className="p-3 text-left font-semibold">
+                    <th className="p-3 text-left font-semibold text-xs uppercase tracking-wider">
                       Task Details
                     </th>
-                    <th className="p-3 text-left font-semibold">Comments</th>
+                    <th className="p-3 text-left font-semibold text-xs uppercase tracking-wider">Comments</th>
                     {!isSupremeAdmin && (
-                      <th className="p-3 text-center font-semibold">Actions</th>
+                      <th className="p-3 text-center font-semibold text-xs uppercase tracking-wider">Actions</th>
                     )}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-100">
                   {isDailyUpdatesLoading ? (
                     <tr>
                       <td colSpan={isSupremeAdmin ? 5 : 6} className="p-8 text-center text-slate-500">
                         <div className="flex items-center justify-center gap-2">
-                          <div className="w-5 h-5 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+                          <div className="w-5 h-5 border-2 border-[#018ffc] border-t-transparent rounded-full animate-spin"></div>
                           <span>Loading daily updates...</span>
                         </div>
                       </td>
@@ -1055,7 +1125,7 @@ const TasksSection = ({
                           onClick={() => {
                             setSelectedAdminForDailyUpdates((prev) => ({ ...prev }));
                           }}
-                          className="mt-2 inline-flex items-center text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                          className="mt-2 inline-flex items-center text-xs font-semibold text-[#018ffc] hover:text-[#005bb5] underline cursor-pointer"
                         >
                           Retry
                         </button>
@@ -1066,12 +1136,12 @@ const TasksSection = ({
                       {allDailyUpdates.map((update) => (
                         <tr
                           key={update._id || update.id}
-                          className="border-t border-slate-100 hover:bg-slate-50"
+                          className="border-t border-slate-100 hover:bg-sky-50/30 transition-colors"
                         >
                           <td className="p-3 text-slate-600 whitespace-nowrap">
                             {formatDate(update.date)}
                           </td>
-                          <td className="p-3 font-medium text-slate-800">
+                          <td className="p-3 font-semibold text-slate-800">
                             {update.adminId?.name || "Staff Member"}
                           </td>
                           <td className="p-3 text-slate-600">
@@ -1086,7 +1156,7 @@ const TasksSection = ({
                               <div className="flex items-center justify-center gap-2">
                                 <button
                                   onClick={() => openEditUpdateModal(update)}
-                                  className="text-slate-500 hover:text-indigo-600 p-1 cursor-pointer transition-colors"
+                                  className="text-slate-500 hover:text-[#018ffc] p-1 cursor-pointer transition-colors"
                                   title="Edit Update"
                                 >
                                   <Pencil size={18} />
@@ -1123,19 +1193,44 @@ const TasksSection = ({
       </motion.div>
     );
   } else {
-    // NORMAL ADMIN VIEW (Manager or Employee)
-    const pendingTasks = tasks.filter(
-      (task) => task.status === "Pending"
-    ).length;
-    const inProgressTasks = tasks.filter(
-      (task) => task.status === "In Progress"
-    ).length;
-    const completedTasks = tasks.filter(
-      (task) => task.status === "Completed"
-    ).length;
+    // NORMAL ADMIN VIEW (Manager or Employee) — Command Header + Split Rail Workspace
+    const totalTasksCount = tasks.length;
+    const pendingTasks = tasks.filter((t) => t.status === "Pending").length;
+    const inProgressTasks = tasks.filter((t) => t.status === "In Progress").length;
+    const completedTasks = tasks.filter((t) => t.status === "Completed").length;
+
+    const highPriorityCount = tasks.filter((t) => t.priority === "High").length;
+    const mediumPriorityCount = tasks.filter((t) => t.priority === "Medium").length;
+    const lowPriorityCount = tasks.filter((t) => t.priority === "Low").length;
+
+    const completionPercent =
+      totalTasksCount > 0 ? Math.round((completedTasks / totalTasksCount) * 100) : 0;
+    const ringRadius = 26;
+    const ringCircumference = 2 * Math.PI * ringRadius;
+    const ringOffset =
+      ringCircumference - (completionPercent / 100) * ringCircumference;
+
+    const statusQueueItems = [
+      { key: "All", label: "All Deliverables", count: totalTasksCount, dot: "bg-slate-400" },
+      { key: "Pending", label: "Pending", count: pendingTasks, dot: "bg-amber-400" },
+      { key: "In Progress", label: "In Progress", count: inProgressTasks, dot: "bg-[#1677E8]" },
+      { key: "Completed", label: "Completed", count: completedTasks, dot: "bg-emerald-500" },
+    ];
+
+    const priorityStripeColors = {
+      High: "bg-rose-500",
+      Medium: "bg-amber-400",
+      Low: "bg-emerald-500",
+    };
+
+    const isFiltered = assignedStatusFilter !== "All" || assignedSearchQuery.trim() !== "";
 
     return (
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        className="w-full max-w-7xl mx-auto space-y-4"
+      >
         <CreateDailyUpdateModal
           isOpen={isCreateUpdateModalOpen}
           onClose={() => {
@@ -1147,7 +1242,6 @@ const TasksSection = ({
           admin={admin}
           existingUpdate={editingUpdate}
         />
-        {/* Modals for Manager Actions */}
         <CreateTaskModal
           isOpen={isCreateModalOpen}
           onClose={() => setIsCreateModalOpen(false)}
@@ -1165,361 +1259,474 @@ const TasksSection = ({
           admin={admin}
           onTaskUpdated={handleTaskUpdated}
         />
-        
-        <header className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
-          <h1 className="text-3xl font-bold text-slate-800">My Tasks</h1>
-          <div className="flex gap-2">
-            <button
-              onClick={() => setActiveTab("assignedTasks")}
-              className={`px-4 py-2 rounded-lg ${
-                activeTab === "assignedTasks"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-200 text-slate-800"
-              }`}
-            >
-              Assigned Tasks
-            </button>
-            {isManager && (
-              <button
-                onClick={() => setActiveTab("assignTasks")}
-                className={`px-4 py-2 rounded-lg ${
-                  activeTab === "assignTasks"
-                    ? "bg-indigo-600 text-white"
-                    : "bg-slate-200 text-slate-800"
-                }`}
-              >
-                Assign Tasks
-              </button>
-            )}
-            <button
-              onClick={() => setActiveTab("dailyUpdates")}
-              className={`px-4 py-2 rounded-lg ${
-                activeTab === "dailyUpdates"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-200 text-slate-800"
-              }`}
-            >
-              Daily Updates
-            </button>
-          </div>
-        </header>
+        <DeleteTaskModal
+          isOpen={isDeleteModalOpen}
+          onClose={() => setIsDeleteModalOpen(false)}
+          onConfirm={confirmDeleteTask}
+          taskTitle={taskToDelete?.title}
+        />
 
-        {activeTab === "assignTasks" && isManager && <AssignTaskView />}
-
-        {activeTab === "assignedTasks" && (
-          <div>
-            {/* Progress Section */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-              <div
-                onClick={() =>
-                  setAssignedStatusFilter(
-                    assignedStatusFilter === "Pending" ? "All" : "Pending"
-                  )
-                }
-                className={`bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 rounded-lg shadow cursor-pointer transition-all hover:scale-[1.01] ${
-                  assignedStatusFilter === "Pending" ? "ring-2 ring-yellow-500 shadow-md" : ""
-                }`}
-              >
-                <div className="flex items-center">
-                  <div className="p-2 bg-yellow-500 rounded-full text-white mr-4">
-                    <svg
-                      className="w-6 h-6"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
-                      ></path>
-                    </svg>
-                  </div>
-                  <div>
-                    <div className="text-sm font-medium text-yellow-600">
-                      Pending
-                    </div>
-                    <div className="text-lg font-semibold">{pendingTasks}</div>
-                  </div>
-                </div>
+        {/* SECTION A: Integrated Navy Command Header (Title + Tabs + Quick CTA) */}
+        <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#092344] via-[#102B50] to-[#153969] px-5 sm:px-6 py-4 text-white shadow-sm border border-[#102B50]">
+          <div className="absolute right-0 top-0 bottom-0 w-72 bg-gradient-to-l from-[#1677E8]/15 to-transparent pointer-events-none" />
+          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-[#1677E8] text-white flex items-center justify-center shadow-md shadow-blue-950/30 shrink-0">
+                <ClipboardList className="w-5 h-5" />
               </div>
-              <div
-                onClick={() =>
-                  setAssignedStatusFilter(
-                    assignedStatusFilter === "In Progress" ? "All" : "In Progress"
-                  )
-                }
-                className={`bg-blue-100 border-l-4 border-blue-500 text-blue-700 p-4 rounded-lg shadow cursor-pointer transition-all hover:scale-[1.01] ${
-                  assignedStatusFilter === "In Progress" ? "ring-2 ring-blue-500 shadow-md" : ""
-                }`}
-              >
-                <div className="flex items-center">
-                  <div className="p-2 bg-blue-500 rounded-full text-white mr-4">
-                    <svg
-                      className="w-6 h-6"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        d="M4 4v5h5"
-                      ></path>
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        d="M20 12A8 8 0 0112 20a8 8 0 01-8-8"
-                      ></path>
-                    </svg>
-                  </div>
-                  <div>
-                    <div className="text-sm font-medium text-blue-600">
-                      In Progress
-                    </div>
-                    <div className="text-lg font-semibold">
-                      {inProgressTasks}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div
-                onClick={() =>
-                  setAssignedStatusFilter(
-                    assignedStatusFilter === "Completed" ? "All" : "Completed"
-                  )
-                }
-                className={`bg-green-100 border-l-4 border-green-500 text-green-700 p-4 rounded-lg shadow cursor-pointer transition-all hover:scale-[1.01] ${
-                  assignedStatusFilter === "Completed" ? "ring-2 ring-green-500 shadow-md" : ""
-                }`}
-              >
-                <div className="flex items-center">
-                  <div className="p-2 bg-green-500 rounded-full text-white mr-4">
-                    <svg
-                      className="w-6 h-6"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                      xmlns="http://www.w3.org/2000/svg"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        d="M5 13l4 4L19 7"
-                      ></path>
-                    </svg>
-                  </div>
-                  <div>
-                    <div className="text-sm font-medium text-green-600">
-                      Completed
-                    </div>
-                    <div className="text-lg font-semibold">
-                      {completedTasks}
-                    </div>
-                  </div>
-                </div>
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white truncate">
+                  My Workspace Tasks
+                </h2>
+                <p className="text-xs text-sky-200/90 mt-0.5 truncate">
+                  {admin?.name || "Employee"} &bull; {admin?.designation || admin?.role || "Staff"} &mdash; Track deliverables &amp; daily standups
+                </p>
               </div>
             </div>
 
-            {/* Status Filter Bar */}
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
-              <div className="flex items-center gap-3 w-full sm:w-auto">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <Filter size={14} className="text-indigo-600" /> Filter Status:
-                </span>
-                <select
-                  id="task-status-filter"
-                  name="assignedStatusFilter"
-                  value={assignedStatusFilter}
-                  onChange={(e) => setAssignedStatusFilter(e.target.value)}
-                  className="h-10 px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none font-semibold text-slate-700 shadow-xs cursor-pointer"
-                >
-                  <option value="All">All Statuses ({tasks.length})</option>
-                  <option value="Pending">Pending ({pendingTasks})</option>
-                  <option value="In Progress">In Progress ({inProgressTasks})</option>
-                  <option value="Completed">Completed ({completedTasks})</option>
-                </select>
-              </div>
-
-              {assignedStatusFilter !== "All" && (
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {/* Segmented Dark-Glass Tab Switcher */}
+              <div className="inline-flex items-center bg-white/10 border border-white/15 rounded-xl p-1 gap-1">
                 <button
-                  onClick={() => setAssignedStatusFilter("All")}
-                  className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded-lg border border-indigo-200/80 transition-colors"
+                  type="button"
+                  onClick={() => setActiveTab("assignedTasks")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    activeTab === "assignedTasks"
+                      ? "bg-[#1677E8] text-white shadow-xs"
+                      : "text-sky-100/80 hover:text-white hover:bg-white/10"
+                  }`}
                 >
-                  Clear Filter (Show All {tasks.length} Tasks)
+                  Assigned Tasks
                 </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {displayAssignedTasks.map((task) => (
-                <div
-                  key={task._id}
-                  className="bg-white rounded-xl shadow-md hover:shadow-lg border border-slate-200/80 flex flex-col justify-between transition-all duration-200"
+                {isManager && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("assignTasks")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                      activeTab === "assignTasks"
+                        ? "bg-[#1677E8] text-white shadow-xs"
+                        : "text-sky-100/80 hover:text-white hover:bg-white/10"
+                    }`}
+                  >
+                    Assign Tasks
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("dailyUpdates")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                    activeTab === "dailyUpdates"
+                      ? "bg-[#1677E8] text-white shadow-xs"
+                      : "text-sky-100/80 hover:text-white hover:bg-white/10"
+                  }`}
                 >
-                  <div className="p-5">
-                    <div className="flex justify-between items-start mb-2">
-                      <h2 className="font-bold text-lg text-slate-800 pr-4">
-                        {task.title}
-                      </h2>
-                      <span
-                        className={`px-3 py-1 text-xs font-semibold rounded-full ${
-                          priorityColors[task.priority]
-                        }`}
-                      >
-                        {task.priority}
+                  Daily Updates
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsCreateUpdateModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-[#102B50] hover:bg-sky-50 text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#1677E8]" />
+                <span>Log Standup</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {activeTab === "assignTasks" && isManager && assignTaskViewNode}
+
+        {/* SECTION B: Split Two-Panel Assigned Tasks Workspace */}
+        {activeTab === "assignedTasks" && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+            {/* LEFT PANEL: Task Overview & Filter Rail */}
+            <aside className="lg:col-span-4 flex flex-col gap-4">
+              {/* Completion Ring & Priority Summary Card */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5">
+                    <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                      <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="#EAF3FF"
+                          strokeWidth="6"
+                        />
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r={ringRadius}
+                          fill="none"
+                          stroke="#1677E8"
+                          strokeWidth="6"
+                          strokeLinecap="round"
+                          strokeDasharray={ringCircumference}
+                          strokeDashoffset={ringOffset}
+                        />
+                      </svg>
+                      <span className="absolute text-xs font-bold text-[#102B50] tabular-nums">
+                        {completionPercent}%
                       </span>
                     </div>
-                    <p className="text-sm text-slate-600 mb-4 line-clamp-3">
-                      {task.description}
-                    </p>
-
-                    <div className="space-y-2 text-sm text-slate-500">
-                      <div className="flex items-center gap-2">
-                        <User size={14} />
-                        <span>
-                          Assigned by:{" "}
-                          <span className="font-semibold text-slate-700">
-                            {task.assignedBy?.name || "Supreme Admin"}
-                          </span>
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <MessageSquare size={14} />
-                        <span className="truncate max-w-[200px]" title={task.latestComment || "No comments"}>
-                          Comments:{" "}
-                          <span className="font-semibold text-slate-700">
-                            {task.latestComment || "No comments"}
-                          </span>
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Calendar size={14} />
-                        <span>
-                          Created At:{" "}
-                          <span className="font-semibold text-slate-700">
-                            {formatDate(task.createdAt)}
-                          </span>
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Calendar size={14} />
-                        <span>
-                          Due Date:{" "}
-                          <span className="font-semibold text-slate-700">
-                            {formatDate(task.dueDate)}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-slate-50/70 p-4 border-t border-slate-200 mt-4 flex justify-between items-center">
-                    <span
-                      className={`px-3 py-1 text-sm font-semibold rounded-full ${
-                        statusColors[task.status] || "bg-slate-100 text-slate-700"
-                      }`}
-                    >
-                      {task.status}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={task.status}
-                        onChange={(e) =>
-                          handleStatusChange(task._id || task.id, e.target.value)
-                        }
-                        className="p-1 border-slate-300 rounded-md text-sm focus:ring-2 focus:ring-indigo-300 bg-white"
-                      >
-                        <option>Pending</option>
-                        <option>In Progress</option>
-                        <option>Completed</option>
-                      </select>
-                      <button
-                        onClick={() => openRequestModal(task)}
-                        className="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 rounded-md text-sm hover:bg-slate-100 transition"
-                      >
-                        Make Request
-                      </button>
-                      {(role === "Supreme" || role === "Manager" || String(task.assignedBy?._id || task.assignedBy?.id) === String(admin?._id || admin?.id)) && (
-                        <button
-                          onClick={() => handleDeleteTask(task)}
-                          className="text-red-500 hover:text-red-700 p-1.5 rounded-md hover:bg-red-50 transition"
-                          title="Delete Task"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Sprint Progress
+                      </p>
+                      <p className="text-base font-bold text-[#102B50] mt-0.5">
+                        {completedTasks} of {totalTasksCount} Done
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {pendingTasks} pending &bull; {inProgressTasks} active
+                      </p>
                     </div>
                   </div>
                 </div>
-              ))}
+
+                {/* Priority Breakdown Strip */}
+                <div className="mt-3.5 pt-3 border-t border-slate-100 grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-rose-50/70 border border-rose-100 px-2 py-1.5">
+                    <p className="text-[10px] font-semibold text-rose-600 uppercase">High</p>
+                    <p className="text-sm font-bold text-rose-800 tabular-nums">{highPriorityCount}</p>
+                  </div>
+                  <div className="rounded-xl bg-amber-50/70 border border-amber-100 px-2 py-1.5">
+                    <p className="text-[10px] font-semibold text-amber-600 uppercase">Medium</p>
+                    <p className="text-sm font-bold text-amber-800 tabular-nums">{mediumPriorityCount}</p>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-100 px-2 py-1.5">
+                    <p className="text-[10px] font-semibold text-emerald-600 uppercase">Low</p>
+                    <p className="text-sm font-bold text-emerald-800 tabular-nums">{lowPriorityCount}</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Vertical Status Queue & Live Search */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-3 flex-1">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="assigned-task-search"
+                    type="text"
+                    value={assignedSearchQuery}
+                    onChange={(e) => setAssignedSearchQuery(e.target.value)}
+                    placeholder="Search assigned tasks..."
+                    className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl outline-none focus:bg-white focus:border-[#1677E8] focus:ring-2 focus:ring-[#1677E8]/15 text-slate-700"
+                  />
+                  {assignedSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setAssignedSearchQuery("")}
+                      aria-label="Clear search"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2 px-1">
+                    Task Queue
+                  </p>
+                  <div className="space-y-1.5">
+                    {statusQueueItems.map((item) => {
+                      const active = assignedStatusFilter === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => setAssignedStatusFilter(item.key)}
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                            active
+                              ? "bg-[#102B50] text-white shadow-xs"
+                              : "bg-slate-50/80 hover:bg-[#EAF3FF] text-slate-700 hover:text-[#102B50]"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <span className={`w-2 h-2 rounded-full ${item.dot}`} />
+                            <span>{item.label}</span>
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] tabular-nums ${
+                              active
+                                ? "bg-[#1677E8] text-white"
+                                : "bg-white text-slate-600 border border-slate-200"
+                            }`}
+                          >
+                            {item.count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            {/* RIGHT PANEL: Deliverables Feed */}
+            <div className="lg:col-span-8 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col">
+              <div className="bg-gradient-to-r from-[#092344] to-[#102B50] px-4 sm:px-5 py-3 flex items-center justify-between gap-2 text-white">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-[#1677E8] flex items-center justify-center shrink-0">
+                    <Zap className="w-4 h-4 text-white" />
+                  </div>
+                  <h3 className="font-bold text-sm sm:text-base tracking-tight truncate">
+                    {assignedStatusFilter === "All"
+                      ? "All Assigned Deliverables"
+                      : `${assignedStatusFilter} Deliverables`}
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold tabular-nums">
+                    {displayAssignedTasks.length}
+                  </span>
+                </div>
+                {isFiltered && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignedStatusFilter("All");
+                      setAssignedSearchQuery("");
+                    }}
+                    className="text-xs font-semibold text-sky-200 hover:text-white cursor-pointer shrink-0"
+                  >
+                    Show All ({totalTasksCount})
+                  </button>
+                )}
+              </div>
+
+              <div className="p-4 sm:p-5 flex-1 flex flex-col">
+                {loading ? (
+                  <div className="space-y-3">
+                    {Array.from({ length: 3 }).map((_, idx) => (
+                      <div
+                        key={idx}
+                        className="h-28 rounded-xl bg-slate-100 animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : displayAssignedTasks.length > 0 ? (
+                  <div className="space-y-3">
+                    {displayAssignedTasks.map((task) => {
+                      const taskId = task._id || task.id;
+                      const stripe =
+                        priorityStripeColors[task.priority] || "bg-slate-400";
+                      const canDelete =
+                        role === "Supreme" ||
+                        role === "Manager" ||
+                        String(task.assignedBy?._id || task.assignedBy?.id) ===
+                          String(admin?._id || admin?.id);
+                      return (
+                        <div
+                          key={taskId}
+                          className="relative overflow-hidden rounded-xl border border-slate-200/80 bg-white hover:border-[#1677E8]/40 hover:shadow-sm transition-all flex"
+                        >
+                          <div className={`w-1.5 shrink-0 ${stripe}`} />
+                          <div className="flex-1 p-4 min-w-0">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h4 className="text-sm sm:text-base font-bold text-[#102B50] truncate">
+                                    {task.title}
+                                  </h4>
+                                  <span
+                                    className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full ${
+                                      priorityColors[task.priority] ||
+                                      "bg-slate-100 text-slate-700"
+                                    }`}
+                                  >
+                                    {task.priority}
+                                  </span>
+                                  <span
+                                    className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full ${
+                                      statusColors[task.status] ||
+                                      "bg-slate-100 text-slate-700"
+                                    }`}
+                                  >
+                                    {task.status}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 mt-1.5 line-clamp-2">
+                                  {task.description}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                                <span className="inline-flex items-center gap-1">
+                                  <User size={12} className="text-[#1677E8]" />
+                                  <strong className="text-slate-700">
+                                    {task.assignedBy?.name || "Supreme Admin"}
+                                  </strong>
+                                </span>
+                                <span className="inline-flex items-center gap-1">
+                                  <Calendar size={12} className="text-[#1677E8]" />
+                                  Due{" "}
+                                  <strong className="text-slate-700">
+                                    {formatDate(task.dueDate)}
+                                  </strong>
+                                </span>
+                                <span
+                                  className="inline-flex items-center gap-1 truncate max-w-[200px]"
+                                  title={task.latestComment || "No comments"}
+                                >
+                                  <MessageSquare size={12} className="text-slate-400" />
+                                  {task.latestComment || "No comments"}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <select
+                                  value={task.status}
+                                  onChange={(e) =>
+                                    handleStatusChange(taskId, e.target.value)
+                                  }
+                                  aria-label={`Update status for ${task.title}`}
+                                  className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-white focus:border-[#1677E8] outline-none cursor-pointer"
+                                >
+                                  <option value="Pending">Pending</option>
+                                  <option value="In Progress">In Progress</option>
+                                  <option value="Completed">Completed</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => openRequestModal(task)}
+                                  className="px-3 py-1.5 bg-[#EAF3FF] hover:bg-[#d8e9ff] border border-sky-200/80 text-[#102B50] rounded-lg text-xs font-semibold transition cursor-pointer"
+                                >
+                                  Make Request
+                                </button>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteTask(task)}
+                                    className="text-rose-500 hover:text-rose-700 p-1.5 rounded-lg hover:bg-rose-50 transition cursor-pointer"
+                                    title="Delete Task"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : totalTasksCount > 0 ? (
+                  <div className="flex-1 flex flex-col items-center justify-center py-8 px-4 text-center rounded-xl bg-slate-50/90 border border-dashed border-slate-200">
+                    <Filter className="w-7 h-7 text-slate-300 mx-auto mb-2" />
+                    <h4 className="text-sm font-bold text-[#102B50]">
+                      No tasks match this filter
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-1 mb-3">
+                      {assignedSearchQuery
+                        ? `No results for "${assignedSearchQuery}" under ${assignedStatusFilter}.`
+                        : `You have 0 tasks with status "${assignedStatusFilter}".`}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAssignedStatusFilter("All");
+                        setAssignedSearchQuery("");
+                      }}
+                      className="px-4 py-2 bg-[#1677E8] hover:bg-[#1264c9] text-white rounded-xl text-xs font-semibold transition cursor-pointer"
+                    >
+                      Show All Deliverables ({totalTasksCount})
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex-1 rounded-xl bg-[#F8FAFC] border border-dashed border-slate-200 p-6 sm:p-8 flex flex-col sm:flex-row items-center justify-between gap-5">
+                    <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
+                      <div className="w-16 h-16 rounded-2xl bg-[#EAF3FF] border border-sky-200/80 text-[#1677E8] flex items-center justify-center shrink-0 shadow-2xs">
+                        <ClipboardCheck className="w-8 h-8" />
+                      </div>
+                      <div>
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EAF3FF] text-[#1677E8] text-[11px] font-semibold mb-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Queue Clear</span>
+                        </div>
+                        <h4 className="text-base font-bold text-[#102B50]">
+                          No Tasks Assigned Yet
+                        </h4>
+                        <p className="text-xs text-slate-500 mt-1 max-w-md">
+                          You&apos;re all caught up with your deliverables. Keep your daily standup sheet up to date while awaiting new sprint items.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("dailyUpdates")}
+                      className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#102B50] hover:bg-[#163969] text-white text-xs font-semibold transition cursor-pointer"
+                    >
+                      <span>Open Daily Updates</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-
-            {tasks.length > 0 && displayAssignedTasks.length === 0 && (
-              <div className="text-center flex flex-col justify-center items-center py-12 bg-slate-50 rounded-xl border border-slate-200/80">
-                <h3 className="text-base font-semibold text-slate-700">
-                  No tasks found with status "{assignedStatusFilter}"
-                </h3>
-                <p className="text-xs text-slate-500 mt-1 mb-3">
-                  Try changing your status filter selection.
-                </p>
-                <button
-                  onClick={() => setAssignedStatusFilter("All")}
-                  className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-xs font-semibold hover:bg-indigo-700 transition"
-                >
-                  Show All Tasks ({tasks.length})
-                </button>
-              </div>
-            )}
-
-            {tasks.length === 0 && (
-              <div className="text-center flex flex-col justify-center items-center py-16 bg-slate-50 rounded-lg">
-                <DotLottieReact
-                  className="h-100 w-75 md:w-100"
-                  src={boo}
-                  loop
-                  autoplay
-                />
-                <h3 className="text-lg font-semibold text-slate-700">
-                  No tasks assigned!
-                </h3>
-                <p className="text-slate-500 mt-1">You're all caught up.</p>
-              </div>
-            )}
           </div>
         )}
 
         {activeTab === "dailyUpdates" && (
-          <div>
-            <div className="flex justify-end mb-4">
+          <div className="space-y-4">
+            {/* Compact Standup Summary Bar */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-4">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Total Standups
+                  </p>
+                  <p className="text-lg font-bold text-[#102B50] tabular-nums">
+                    {totalDailyUpdateRecords}
+                  </p>
+                </div>
+                <div className="h-8 w-px bg-slate-200 hidden sm:block" />
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Latest Entry
+                  </p>
+                  <p className="text-sm font-semibold text-slate-700">
+                    {sortedDailyUpdates[0]?.date
+                      ? formatDate(sortedDailyUpdates[0].date)
+                      : "No entries yet"}
+                  </p>
+                </div>
+              </div>
+
               <button
+                type="button"
                 onClick={() => setIsCreateUpdateModalOpen(true)}
-                className="flex items-center justify-center gap-2 bg-indigo-600 text-white px-5 py-2.5 rounded-lg shadow-md hover:bg-indigo-700 transition"
+                className="inline-flex items-center justify-center gap-2 bg-[#1677E8] hover:bg-[#1264c9] text-white px-4 py-2 rounded-xl shadow-xs transition cursor-pointer font-semibold text-xs sm:text-sm"
               >
-                <Plus size={20} />
+                <Plus size={16} />
                 <span>Update Sheet</span>
               </button>
             </div>
-            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
+
+            <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="bg-gray-800 text-white">
+                  <thead className="bg-[#102B50] text-white">
                     <tr>
-                      <th className="p-3 text-left font-semibold">Date</th>
-                      <th className="p-3 text-left font-semibold">
+                      <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">
+                        Date
+                      </th>
+                      <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">
                         Assigned By
                       </th>
-                      <th className="p-3 text-left font-semibold">
+                      <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">
                         Task Details
                       </th>
-                      <th className="p-3 text-left font-semibold">Comments</th>
-                      <th className="p-3 text-left font-semibold">Actions</th>
+                      <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">
+                        Comments
+                      </th>
+                      <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">
+                        Actions
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1623,10 +1830,10 @@ const TasksSection = ({
                             type="button"
                             onClick={() => handleDailyUpdatesPageChange(pageNumber)}
                             aria-current={isCurrent ? "page" : undefined}
-                            className={`w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm font-semibold rounded-lg transition cursor-pointer flex items-center justify-center ${
+                            className={`w-8 h-8 text-xs sm:text-sm font-bold rounded-full transition cursor-pointer flex items-center justify-center ${
                               isCurrent
-                                ? "bg-indigo-600 text-white shadow-xs"
-                                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent"
+                                ? "bg-[#018ffc] text-white shadow-xs"
+                                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                             }`}
                           >
                             {pageNumber}
@@ -1640,7 +1847,7 @@ const TasksSection = ({
                       type="button"
                       disabled={safeDailyUpdatesPage >= totalDailyUpdatePages}
                       onClick={() => handleDailyUpdatesPageChange(safeDailyUpdatesPage + 1)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white transition cursor-pointer shadow-2xs"
                       aria-label="Next Page"
                     >
                       <span className="hidden sm:inline">Next</span>
@@ -1652,7 +1859,7 @@ const TasksSection = ({
                     <button
                       type="button"
                       disabled
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-400 cursor-not-allowed"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs sm:text-sm font-medium rounded-full border border-slate-200 bg-white text-slate-400 cursor-not-allowed"
                       aria-label="Previous Page"
                     >
                       <ChevronLeft className="w-4 h-4" />
@@ -1661,7 +1868,7 @@ const TasksSection = ({
                     <button
                       type="button"
                       disabled
-                      className="w-8 h-8 sm:w-9 sm:h-9 text-xs sm:text-sm font-semibold rounded-lg bg-indigo-600 text-white shadow-xs cursor-default flex items-center justify-center"
+                      className="w-8 h-8 text-xs sm:text-sm font-bold rounded-full bg-[#018ffc] text-white shadow-xs cursor-default flex items-center justify-center"
                     >
                       1
                     </button>

@@ -263,8 +263,8 @@ export const getReport = async (req, res) => {
     }
 
     const { adminId, month, page = 1, limit = 10 } = req.query;
-    if (!month)
-      return res.status(400).json({ message: "month required (YYYY-MM)" });
+    if (!month || !/^\d{4}-\d{2}$/.test(String(month)))
+      return res.status(400).json({ message: "Valid month required (YYYY-MM)" });
 
     const PAGE_SIZE = Math.max(1, Number(limit) || 10);
     const currentPage = Math.max(1, Number(page) || 1);
@@ -286,6 +286,16 @@ export const getReport = async (req, res) => {
       .range(from, to);
 
     if (error) throw error;
+
+    // Fetch full-month status/logs for accurate summary counts across all pages
+    let summaryQuery = supabase
+      .from("attendances")
+      .select("status, logs")
+      .like("date", `${month}%`);
+    if (adminId && adminId !== "all") {
+      summaryQuery = summaryQuery.eq("admin_id", adminId);
+    }
+    const { data: summaryDocs } = await summaryQuery;
 
     // Fetch missing admin names if Supabase relation didn't return admin object
     const missingAdminIds = Array.from(
@@ -312,16 +322,11 @@ export const getReport = async (req, res) => {
       }
     }
 
-    let lateCount = 0;
-    let earlyCount = 0;
-    let leaveCount = 0;
-
-    const rows = (docs || []).map((d) => {
+    const computeFlags = (d) => {
       const flags = [];
       const logs = Array.isArray(d.logs) ? [...d.logs] : [];
-
-      if (logs.some((l) => l.type === "LEAVE")) {
-        leaveCount++;
+      const isLeave = d.status === "Leave" || logs.some((l) => l.type === "LEAVE");
+      if (isLeave) {
         flags.push("Leave");
       }
 
@@ -336,19 +341,32 @@ export const getReport = async (req, res) => {
       const firstInTimestamp = inLogs[0]?.timestamp;
       const lastOutTimestamp = outLogs[outLogs.length - 1]?.timestamp;
 
-      if (firstInTimestamp) {
-        if (!isTimeBefore(new Date(firstInTimestamp), 10, 5)) {
-          lateCount++;
-          flags.push("Late");
-        }
+      if (firstInTimestamp && !isTimeBefore(new Date(firstInTimestamp), 10, 5)) {
+        flags.push("Late");
       }
+      if (lastOutTimestamp && isTimeBefore(new Date(lastOutTimestamp), 18, 55)) {
+        flags.push("Early");
+      }
+      return { flags: [...new Set(flags)], logs, isLeave };
+    };
 
-      if (lastOutTimestamp) {
-        if (isTimeBefore(new Date(lastOutTimestamp), 18, 55)) {
-          earlyCount++;
-          flags.push("Early");
-        }
-      }
+    let presentCount = 0;
+    let lateCount = 0;
+    let earlyCount = 0;
+    let leaveCount = 0;
+    let absentCount = 0;
+
+    (summaryDocs || []).forEach((d) => {
+      const { flags } = computeFlags(d);
+      if (flags.includes("Leave")) leaveCount++;
+      else if (String(d.status || "").toLowerCase() === "absent") absentCount++;
+      else presentCount++;
+      if (flags.includes("Late")) lateCount++;
+      if (flags.includes("Early")) earlyCount++;
+    });
+
+    const rows = (docs || []).map((d) => {
+      const { flags, logs } = computeFlags(d);
 
       const adminObj = d.admin || adminMap[d.admin_id] || null;
       const employeeName =
@@ -366,8 +384,9 @@ export const getReport = async (req, res) => {
         },
         name: employeeName,
         date: d.date,
+        status: d.status || (flags.includes("Leave") ? "Leave" : "Present"),
         logs,
-        flags: [...new Set(flags)],
+        flags,
       };
     });
 
@@ -385,7 +404,7 @@ export const getReport = async (req, res) => {
           hasNextPage: currentPage < totalPages,
           hasPrevPage: currentPage > 1,
         },
-        summary: { lateCount, earlyCount, leaveCount },
+        summary: { presentCount, lateCount, earlyCount, leaveCount, absentCount },
       },
     });
   } catch (err) {
@@ -408,6 +427,9 @@ export const getAllAttendance = async (req, res) => {
     let query = supabase.from("attendances").select("*, admin:admins(id, name, email, role)");
 
     if (month) {
+      if (!/^\d{4}-\d{2}$/.test(String(month))) {
+        return res.status(400).json({ message: "Valid month required (YYYY-MM)" });
+      }
       query = query.like("date", `${month}%`);
     }
 
@@ -440,6 +462,23 @@ export const getAllAttendance = async (req, res) => {
     const formatted = (logs || []).map((d) => {
       const adminObj = d.admin || adminMap[d.admin_id] || null;
       const employeeName = adminObj?.name || (d.name && d.name !== "Unknown" ? d.name : null) || adminObj?.email || "Staff Member";
+      const dayLogs = Array.isArray(d.logs) ? d.logs : [];
+      const flags = [];
+      if (d.status === "Leave" || dayLogs.some((l) => l.type === "LEAVE")) {
+        flags.push("Leave");
+      }
+      const inLogs = dayLogs
+        .filter((l) => l.type === "IN")
+        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      const outLogs = dayLogs
+        .filter((l) => l.type === "OUT")
+        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), 10, 5)) {
+        flags.push("Late");
+      }
+      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), 18, 55)) {
+        flags.push("Early");
+      }
       return {
         _id: d.id,
         id: d.id,
@@ -453,7 +492,8 @@ export const getAllAttendance = async (req, res) => {
         name: employeeName,
         date: d.date,
         status: d.status,
-        logs: d.logs,
+        logs: dayLogs,
+        flags: [...new Set(flags)],
       };
     });
 
@@ -469,6 +509,11 @@ export const getAllAttendance = async (req, res) => {
 ------------------------------------------------------------------- */
 export const exportAttendanceData = async (req, res) => {
   try {
+    const callerRole = req.admin?.role || req.admin?.roleName;
+    if (callerRole?.toLowerCase() !== "supreme") {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+
     const { data: logs, error } = await supabase
       .from("attendances")
       .select("*, admin:admins(id, name, email, role)")
@@ -499,6 +544,23 @@ export const exportAttendanceData = async (req, res) => {
     const formatted = (logs || []).map((d) => {
       const adminObj = d.admin || adminMap[d.admin_id] || null;
       const employeeName = adminObj?.name || (d.name && d.name !== "Unknown" ? d.name : null) || adminObj?.email || "Staff Member";
+      const dayLogs = Array.isArray(d.logs) ? d.logs : [];
+      const flags = [];
+      if (d.status === "Leave" || dayLogs.some((l) => l.type === "LEAVE")) {
+        flags.push("Leave");
+      }
+      const inLogs = dayLogs
+        .filter((l) => l.type === "IN")
+        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      const outLogs = dayLogs
+        .filter((l) => l.type === "OUT")
+        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), 10, 5)) {
+        flags.push("Late");
+      }
+      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), 18, 55)) {
+        flags.push("Early");
+      }
       return {
         _id: d.id,
         id: d.id,
@@ -512,7 +574,8 @@ export const exportAttendanceData = async (req, res) => {
         name: employeeName,
         date: d.date,
         status: d.status,
-        logs: d.logs,
+        logs: dayLogs,
+        flags: [...new Set(flags)],
       };
     });
 
@@ -532,8 +595,8 @@ export const exportFullMonth = async (req, res) => {
     }
 
     const { month, adminId } = req.query;
-    if (!month) {
-      return res.status(400).json({ message: "month required (YYYY-MM)" });
+    if (!month || !/^\d{4}-\d{2}$/.test(String(month))) {
+      return res.status(400).json({ message: "Valid month required (YYYY-MM)" });
     }
 
     let query = supabase
@@ -572,6 +635,23 @@ export const exportFullMonth = async (req, res) => {
     const formatted = (logs || []).map((d) => {
       const adminObj = d.admin || adminMap[d.admin_id] || null;
       const employeeName = adminObj?.name || (d.name && d.name !== "Unknown" ? d.name : null) || adminObj?.email || "Staff Member";
+      const dayLogs = Array.isArray(d.logs) ? d.logs : [];
+      const flags = [];
+      if (d.status === "Leave" || dayLogs.some((l) => l.type === "LEAVE")) {
+        flags.push("Leave");
+      }
+      const inLogs = dayLogs
+        .filter((l) => l.type === "IN")
+        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      const outLogs = dayLogs
+        .filter((l) => l.type === "OUT")
+        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), 10, 5)) {
+        flags.push("Late");
+      }
+      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), 18, 55)) {
+        flags.push("Early");
+      }
       return {
         _id: d.id,
         id: d.id,
@@ -585,7 +665,8 @@ export const exportFullMonth = async (req, res) => {
         name: employeeName,
         date: d.date,
         status: d.status,
-        logs: d.logs,
+        logs: dayLogs,
+        flags: [...new Set(flags)],
       };
     });
 

@@ -3,19 +3,26 @@ import axios from "../../../axiosConfig";
 import { PayslipTemplate } from "./PayslipTemplate";
 import { printComponent } from "../../../utils/print";
 
+const formatDoj = (doj) => {
+  if (!doj) return "—";
+  const d = new Date(doj);
+  return isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" });
+};
+
 const NormalPayrollView = () => {
   const [payslips, setPayslips] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [selectedPayslip, setSelectedPayslip] = useState(null);
-  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState("");
 
   const fetchMyPayslips = async () => {
     setLoading(true);
+    setError("");
     try {
       const res = await axios.get("/payroll/payslips/my");
-      setPayslips(res.data);
+      setPayslips(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error("Error fetching my payslips:", err);
+      setError(err.response?.data?.message || "Failed to load your payslips.");
     } finally {
       setLoading(false);
     }
@@ -25,44 +32,32 @@ const NormalPayrollView = () => {
     fetchMyPayslips();
   }, []);
 
-  useEffect(() => {
-    if (!selectedPayslip) return;
-
-    const timer = setTimeout(async () => {
-      await downloadPayslipPdf(
-        "payslip-pdf",
-        `${selectedPayslip.employee.name}-${selectedPayslip.month}.pdf`,
-      );
-
-      setSelectedPayslip(null);
-      setDownloading(false);
-    }, 0);
-
-    return () => clearTimeout(timer);
-  }, [selectedPayslip]);
-
   const handleDownload = (payslip) => {
     const templateData = {
-      company: { name: "AspireNext", address: "Hyderabad, India" },
+      company: {
+        name: "UDYVEXA",
+        address1: "HITECH CITY, Kondapur",
+        address2: "Hyderabad, India",
+      },
       month: payslip.month,
       employee: {
-        name: payslip.payrollMemberId?.adminId?.name,
+        name: payslip.payrollMemberId?.adminId?.name || payslip.payrollMemberId?.name || "Employee",
         code: payslip.payrollMemberId?.employeeCode,
         pan: payslip.payrollMemberId?.pan,
         uan: payslip.payrollMemberId?.uan,
-        doj: new Date(payslip.payrollMemberId?.doj).toLocaleDateString(),
+        doj: formatDoj(payslip.payrollMemberId?.doj),
         gender: payslip.payrollMemberId?.gender,
         bank: payslip.payrollMemberId?.bank,
         account: payslip.payrollMemberId?.accountNumber,
         totalDays: payslip.totalDays,
         payableDays: payslip.payableDays,
       },
-      earnings: payslip.earnings,
-      deductions: payslip.deductions,
+      earnings: payslip.earnings || [],
+      deductions: payslip.deductions || [],
       summary: {
-        gross: payslip.summary.gross,
-        deductions: payslip.summary.totalDeductions,
-        net: payslip.summary.net,
+        gross: payslip.summary?.gross ?? 0,
+        deductions: payslip.summary?.totalDeductions ?? 0,
+        net: payslip.summary?.net ?? 0,
       },
     };
 
@@ -74,9 +69,22 @@ const NormalPayrollView = () => {
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-bold">My Payslips</h2>
       </div>
-      {loading ?
-        <p>Loading payslips...</p>
-      : <div className="bg-white shadow-md rounded-lg overflow-x-auto">
+      {error && (
+        <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm flex items-center justify-between">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={fetchMyPayslips}
+            className="text-xs font-semibold underline cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {loading ? (
+        <p className="text-sm text-slate-500">Loading payslips...</p>
+      ) : (
+        <div className="bg-white shadow-md rounded-lg overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
@@ -95,42 +103,38 @@ const NormalPayrollView = () => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {payslips.map((payslip) => (
-                <tr key={payslip._id}>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    {payslip.payrollMemberId?.adminId?.name}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    {payslip.month}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    {payslip.summary.net}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <button
-                      onClick={() => handleDownload(payslip)}
-                      className="text-blue-600 hover:text-blue-900"
-                    >
-                      Download
-                    </button>
+              {payslips.length > 0 ? (
+                payslips.map((payslip, idx) => (
+                  <tr key={payslip._id || payslip.id || idx}>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      {payslip.payrollMemberId?.adminId?.name || payslip.payrollMemberId?.name || "Employee"}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      {payslip.month}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      {payslip.summary?.net ?? 0}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleDownload(payslip)}
+                        className="text-blue-600 hover:text-blue-900 cursor-pointer"
+                      >
+                        Download
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan="4" className="px-6 py-8 text-center text-sm text-slate-500">
+                    No payslips found.
                   </td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
-        </div>
-      }
-
-      {selectedPayslip && (
-        <div style={{ position: "fixed", left: "-9999px", top: 0 }}>
-          <PayslipTemplate {...selectedPayslip} />
-        </div>
-      )}
-      {downloading && (
-        <div className="fixed inset-0 z-[9999] bg-black/30 flex items-center justify-center">
-          <div className="bg-white px-6 py-4 rounded-lg shadow-lg text-sm font-semibold">
-            Generating payslip… Please wait
-          </div>
         </div>
       )}
     </div>

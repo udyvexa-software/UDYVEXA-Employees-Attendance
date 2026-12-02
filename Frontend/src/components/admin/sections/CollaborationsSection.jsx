@@ -2,12 +2,10 @@ import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Filter, FileDown, Briefcase, Mail, Phone, Trash2 } from "lucide-react";
 import Select from "react-select";
-import confetti from "canvas-confetti";
 import axios from "../../../axiosConfig";
 import CollaborationCard from "./CollaborationCard";
 import { getCache, setCache } from "../../../utils/apiCache";
 import { CardGridSkeleton } from "../layout/SkeletonLoader";
-import RefreshingIndicator from "../layout/RefreshingIndicator";
 
 const CollaborationsSection = ({ onCollaborationsSeen }) => {
   const [filter, setFilter] = useState("All");
@@ -17,14 +15,12 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
 
   const [collabs, setCollabs] = useState(() => initialCache || []);
   const [loading, setLoading] = useState(!hasCache);
-  const [refreshing, setRefreshing] = useState(hasCache);
   const [error, setError] = useState(null);
 
   useEffect(() => {
     const fetchCollabs = async () => {
       const cached = getCache(cacheKey);
       if (!cached) setLoading(true);
-      else setRefreshing(true);
 
       try {
         const res = await axios.get("/collaborations");
@@ -34,30 +30,14 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
         if (onCollaborationsSeen) {
           onCollaborationsSeen();
         }
-      } catch (err) {
+      } catch {
         setError("Failed to fetch collaborations");
       } finally {
         setLoading(false);
-        setRefreshing(false);
       }
     };
     fetchCollabs();
   }, [onCollaborationsSeen]);
-
-  const triggerCelebration = () => {
-    const duration = 1.5 * 1000;
-    const end = Date.now() + duration;
-    (function frame() {
-      confetti({
-        particleCount: 6,
-        startVelocity: 25,
-        spread: 80,
-        origin: { x: Math.random(), y: Math.random() - 0.2 },
-        colors: ["#8b5cf6", "#7c3aed", "#a78bfa"],
-      });
-      if (Date.now() < end) requestAnimationFrame(frame);
-    })();
-  };
 
   const exportExcel = async () => {
     try {
@@ -70,7 +50,9 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
       link.setAttribute("download", "collaborations.xlsx");
       document.body.appendChild(link);
       link.click();
-    } catch (err) {
+      link.remove();
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch {
       alert("Failed to export collaborations");
     }
   };
@@ -78,16 +60,18 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
   const handleDelete = async (c) => {
     if (
       window.confirm(
-        `⚠️ Are you sure you want to delete collaboration with "${c.name}"?`
+        `⚠️ Are you sure you want to delete collaboration with "${c.name || c.partnerName || "Partner"}"?`
       )
     ) {
       try {
         await axios.delete(`/collaborations/${c._id}`);
-        setCollabs(
-          collabs.filter((collaboration) => collaboration._id !== c._id)
-        );
+        setCollabs((prev) => {
+          const next = prev.filter((collaboration) => collaboration._id !== c._id);
+          setCache(cacheKey, next);
+          return next;
+        });
         alert("❌ Collaboration removed successfully!");
-      } catch (err) {
+      } catch {
         alert("Failed to delete collaboration");
       }
     }
@@ -100,7 +84,9 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
     filter === "All"
       ? collabs
       : collabs.filter((c) =>
-          c.collaborationType.toLowerCase().includes(filter.toLowerCase())
+          String(c.collaborationType || c.type || "")
+            .toLowerCase()
+            .includes(filter.toLowerCase())
         );
 
   useEffect(() => {
@@ -108,6 +94,11 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
   }, [filter]);
 
   const totalPages = Math.ceil(filtered.length / itemsPerPage) || 1;
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedCollabs = filtered.slice(startIndex, startIndex + itemsPerPage);
 
@@ -118,18 +109,54 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
       transition={{ duration: 0.4 }}
       className="space-y-6"
     >
-      <div className="flex justify-between items-center flex-wrap gap-3">
+      {/* Hero Header Banner */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#02122c] via-[#012356] to-[#003882] p-6 md:p-8 text-white shadow-xl shadow-blue-950/20">
+        <div className="absolute top-0 right-0 -mr-16 -mt-16 w-80 h-80 rounded-full bg-blue-500/10 blur-3xl pointer-events-none" />
+        <div className="absolute bottom-0 right-1/4 w-60 h-60 rounded-full bg-cyan-400/10 blur-2xl pointer-events-none" />
+
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#018ffc] to-[#004bb0] flex items-center justify-center shadow-lg shadow-blue-500/30 shrink-0">
+              <Briefcase className="w-7 h-7 text-white" />
+            </div>
+            <div>
+              <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight">
+                Strategic Collaborations
+              </h1>
+              <p className="text-blue-200/90 text-sm mt-0.5">
+                Review and manage organizational partnerships, corporate MOUs, and industry ties
+              </p>
+            </div>
+          </div>
+          <div className="hidden lg:block text-right">
+            <span className="text-xs uppercase tracking-wider font-semibold text-blue-300/80">Corporate Network</span>
+            <p className="text-sm font-medium text-white/90">UDYVEXA Technologies</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Floating Filter & Action Toolbar */}
+      <div className="bg-white/90 backdrop-blur-md rounded-2xl p-4 shadow-sm border border-slate-200/80 flex justify-between items-center flex-wrap gap-3">
         <div className="flex gap-3 items-center">
-          <Filter className="text-indigo-600 w-5 h-5" />
+          <div className="w-9 h-9 rounded-xl bg-blue-50 flex items-center justify-center text-[#018ffc]">
+            <Filter className="w-4 h-4" />
+          </div>
           <Select
-            value={{ value: filter, label: filter }}
+            value={{
+              value: filter,
+              label: filter === "All" ? "All Collaboration Types" : filter,
+            }}
             onChange={(selectedOption) =>
               setFilter(selectedOption ? selectedOption.value : "All")
             }
             options={[
-              { value: "All", label: "All" },
+              { value: "All", label: "All Collaboration Types" },
               ...Array.from(
-                new Set(collabs.map((c) => c.collaborationType).filter(Boolean))
+                new Set(
+                  collabs
+                    .map((c) => c.collaborationType || c.type)
+                    .filter(Boolean)
+                )
               ).map((type) => ({
                 value: type,
                 label: type,
@@ -142,58 +169,54 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
             styles={{
               control: (baseStyles, state) => ({
                 ...baseStyles,
-                borderColor: "#e2e8f0", // slate-300
-                borderRadius: "0.5rem", // rounded-lg
-                minWidth: "200px",
+                borderColor: state.isFocused ? "#018ffc" : "#e2e8f0",
+                borderRadius: "0.75rem",
+                minWidth: "220px",
                 boxShadow: state.isFocused
-                  ? "0 0 0 2px rgba(99, 102, 241, 0.2)"
-                  : "none", // focus:ring-indigo-200
+                  ? "0 0 0 3px rgba(1, 143, 252, 0.15)"
+                  : "none",
                 "&:hover": {
-                  borderColor: "#a5b4fc", // focus:border-indigo-500
+                  borderColor: "#018ffc",
                 },
               }),
               singleValue: (baseStyles) => ({
                 ...baseStyles,
-                color: "#1e293b", // slate-800
-              }),
-              input: (baseStyles) => ({
-                ...baseStyles,
-                color: "#1e293b", // slate-800
+                color: "#0f172a",
+                fontWeight: 500,
+                fontSize: "0.875rem",
               }),
               placeholder: (baseStyles) => ({
                 ...baseStyles,
-                color: "#64748b", // slate-500
+                color: "#64748b",
+                fontSize: "0.875rem",
               }),
               option: (baseStyles, state) => ({
                 ...baseStyles,
-                color: "#1e293b", // slate-800
+                color: state.isSelected ? "#ffffff" : "#1e293b",
                 backgroundColor: state.isSelected
-                  ? "#e0e7ff"
+                  ? "#018ffc"
                   : state.isFocused
-                  ? "#f1f5f9"
-                  : "white", // indigo-100, slate-100
-                "&:active": {
-                  backgroundColor: "#c7d2fe", // indigo-200
-                },
+                  ? "#f0f9ff"
+                  : "white",
+                fontSize: "0.875rem",
+                cursor: "pointer",
               }),
               menu: (baseStyles) => ({
                 ...baseStyles,
                 zIndex: 9999,
-                borderRadius: "0.75rem", // rounded-xl
-                boxShadow:
-                  "0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)", // shadow-lg
-                border: "1px solid #e2e8f0", // border-slate-200
+                borderRadius: "0.75rem",
+                boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.1)",
+                border: "1px solid #e2e8f0",
+                overflow: "hidden",
               }),
               indicatorSeparator: () => ({ display: "none" }),
-              dropdownIndicator: (baseStyles) => ({
-              }),
             }}
           />
         </div>
 
         <button
           onClick={exportExcel}
-          className="px-3 py-2 bg-indigo-600 text-white rounded-lg flex items-center gap-2 hover:bg-indigo-700 text-sm font-medium transition"
+          className="px-4 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#0066cc] text-white rounded-xl flex items-center gap-2 hover:shadow-lg hover:shadow-blue-500/25 text-sm font-semibold transition active:scale-95"
         >
           <FileDown className="w-4 h-4" /> Export Excel
         </button>
@@ -238,20 +261,20 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
             </div>
 
             {/* Pagination Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-4 bg-white p-4 rounded-xl border shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-white/90 backdrop-blur-md px-6 py-4 rounded-2xl border border-slate-200/80 shadow-xs">
               <p className="text-xs text-slate-500">
-                Showing <span className="font-semibold text-slate-700">{startIndex + 1}</span> to{" "}
-                <span className="font-semibold text-slate-700">
+                Showing <span className="font-semibold text-slate-800">{startIndex + 1}</span> to{" "}
+                <span className="font-semibold text-slate-800">
                   {Math.min(startIndex + itemsPerPage, filtered.length)}
                 </span>{" "}
-                of <span className="font-semibold text-slate-700">{filtered.length}</span> collaborations
+                of <span className="font-semibold text-slate-800">{filtered.length}</span> collaborations
               </p>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
                   disabled={currentPage === 1}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed rounded-full transition"
                 >
                   Previous
                 </button>
@@ -261,10 +284,10 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
                     <button
                       key={pageNum}
                       onClick={() => setCurrentPage(pageNum)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition ${
+                      className={`w-8 h-8 flex items-center justify-center text-xs font-bold rounded-full transition ${
                         currentPage === pageNum
-                          ? "bg-indigo-600 text-white shadow"
-                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          ? "bg-[#018ffc] text-white shadow-md shadow-blue-500/30"
+                          : "bg-slate-100/80 text-slate-600 hover:bg-slate-200"
                       }`}
                     >
                       {pageNum}
@@ -275,7 +298,7 @@ const CollaborationsSection = ({ onCollaborationsSeen }) => {
                 <button
                   onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
                   disabled={currentPage === totalPages}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed rounded-full transition"
                 >
                   Next
                 </button>
