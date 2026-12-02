@@ -3,11 +3,21 @@ import { createNotificationHelper } from "../controllers/notificationController.
 import { formatTaskRecord } from "../controllers/taskController.js";
 import { emitTaskRealtimeEvent } from "./realtimeService.js";
 
+let isSchedulerRunning = false;
+
 /**
  * Checks for tasks with status 'SCHEDULED' whose scheduledAt time has passed,
  * updates their status to 'Pending', and dispatches in-app notifications.
  */
 export const checkAndDispatchScheduledTasks = async () => {
+  if (isSchedulerRunning) {
+    return { checked: 0, dispatched: 0, skipped: true };
+  }
+
+  isSchedulerRunning = true;
+  let checkedCount = 0;
+  let dispatchedCount = 0;
+
   try {
     const { data: scheduledTasks, error } = await supabase
       .from("tasks")
@@ -16,13 +26,14 @@ export const checkAndDispatchScheduledTasks = async () => {
 
     if (error) {
       console.error("[TaskScheduler] Error fetching scheduled tasks:", error.message);
-      return;
+      return { checked: 0, dispatched: 0, error: error.message };
     }
 
     if (!scheduledTasks || scheduledTasks.length === 0) {
-      return;
+      return { checked: 0, dispatched: 0 };
     }
 
+    checkedCount = scheduledTasks.length;
     const now = new Date();
 
     for (const task of scheduledTasks) {
@@ -69,6 +80,7 @@ export const checkAndDispatchScheduledTasks = async () => {
         const updated = Array.isArray(updatedList) && updatedList.length > 0 ? updatedList[0] : null;
 
         if (updated) {
+          dispatchedCount++;
           console.log(`[TASK] Scheduler claimed task ID ${updated.id}`);
           let notifObj = null;
           if (String(updated.assigned_by) !== String(updated.assigned_to)) {
@@ -99,8 +111,13 @@ export const checkAndDispatchScheduledTasks = async () => {
         }
       }
     }
+
+    return { checked: checkedCount, dispatched: dispatchedCount };
   } catch (err) {
     console.error("[TaskScheduler] Unexpected error in task scheduler check:", err);
+    return { checked: checkedCount, dispatched: dispatchedCount, error: err.message };
+  } finally {
+    isSchedulerRunning = false;
   }
 };
 

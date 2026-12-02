@@ -28,7 +28,6 @@
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.1",
     "multer": "^2.5.0",
-    "puppeteer": "^24.36.1",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {

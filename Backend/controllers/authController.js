@@ -8,8 +8,10 @@ dotenv.config();
 
 const getJwtSecret = () => {
   const secret = process.env.JWT_SECRET;
+  const isProduction =
+    process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
   if (!secret) {
-    if (process.env.NODE_ENV === "production") {
+    if (isProduction) {
       throw new Error("CRITICAL: JWT_SECRET environment variable is not configured.");
     }
     return "dev_only_fallback_secret_key_change_in_prod";
@@ -36,6 +38,20 @@ const formatAdminRecord = (admin) => {
   };
 };
 
+const getAuthCookieOptions = () => {
+  const isProduction =
+    process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+  const sameSite = process.env.COOKIE_SAME_SITE || "lax";
+
+  return {
+    httpOnly: true,
+    secure: isProduction,
+    path: "/",
+    sameSite,
+    maxAge: 12 * 60 * 60 * 1000,
+  };
+};
+
 // 🟢 Login Controller
 export const login = async (req, res) => {
   try {
@@ -46,14 +62,7 @@ export const login = async (req, res) => {
       return res.status(400).json({ message: "Email and password are required" });
     }
 
-    const isProduction = process.env.NODE_ENV === "production";
-    const cookieOptions = {
-      httpOnly: true,
-      secure: isProduction,
-      path: "/",
-      sameSite: isProduction ? "none" : "lax",
-      maxAge: 12 * 60 * 60 * 1000,
-    };
+    const cookieOptions = getAuthCookieOptions();
 
     // Query Supabase for admin record by email
     const { data: admin, error } = await supabase
@@ -154,13 +163,13 @@ export const verifyAuth = async (req, res, next) => {
 
 // 🚪 Logout
 export const logout = (req, res) => {
-  const isProduction = process.env.NODE_ENV === "production";
+  const { httpOnly, secure, sameSite, path } = getAuthCookieOptions();
 
   res.clearCookie("admin_token", {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? "none" : "lax",
-    path: "/",
+    httpOnly,
+    secure,
+    sameSite,
+    path,
   });
 
   res.json({ message: "Logout successful" });

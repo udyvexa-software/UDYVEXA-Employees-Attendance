@@ -1,5 +1,38 @@
 import crypto from "crypto";
 import { supabase } from "../config/supabaseClient.js";
+import { checkAndDispatchScheduledTasks } from "../services/taskScheduler.js";
+
+/**
+ * Verifies cron invocation using CRON_SECRET via Vercel's Authorization Bearer header
+ * or legacy x-cron-secret header using constant-time comparison.
+ */
+const verifyCronSecret = (req, res) => {
+  const configuredSecret = process.env.CRON_SECRET;
+  if (!configuredSecret) {
+    res.status(503).json({ message: "Cron secret not configured" });
+    return false;
+  }
+
+  const authHeader = req.get("authorization") || "";
+  const bearerToken = authHeader.startsWith("Bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const providedSecret = String(
+    bearerToken || req.headers["x-cron-secret"] || ""
+  );
+
+  const expectedBuf = Buffer.from(configuredSecret);
+  const providedBuf = Buffer.from(providedSecret);
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, providedBuf)
+  ) {
+    res.status(403).json({ message: "Forbidden" });
+    return false;
+  }
+
+  return true;
+};
 
 const getISTDateKey = (date = new Date()) =>
   new Intl.DateTimeFormat("en-CA", {
@@ -11,20 +44,7 @@ const getISTDateKey = (date = new Date()) =>
 
 export const autotasktesting = async (req, res) => {
   try {
-    const configuredSecret = process.env.CRON_SECRET;
-    if (!configuredSecret) {
-      return res.status(503).json({ message: "Cron secret not configured" });
-    }
-
-    const providedSecret = String(req.headers["x-cron-secret"] || "");
-    const expectedBuf = Buffer.from(configuredSecret);
-    const providedBuf = Buffer.from(providedSecret);
-    if (
-      expectedBuf.length !== providedBuf.length ||
-      !crypto.timingSafeEqual(expectedBuf, providedBuf)
-    ) {
-      return res.status(403).json({ message: "Forbidden" });
-    }
+    if (!verifyCronSecret(req, res)) return;
 
     const now = new Date();
     const todayIst = getISTDateKey(now);
@@ -73,5 +93,27 @@ export const autotasktesting = async (req, res) => {
   } catch (err) {
     console.error("Auto task testing cron error:", err);
     return res.status(500).json({ message: "Cron execution failed" });
+  }
+};
+
+export const runScheduledTasksCron = async (req, res) => {
+  try {
+    if (!verifyCronSecret(req, res)) return;
+
+    const result = await checkAndDispatchScheduledTasks();
+    if (result?.error) {
+      return res.status(500).json({
+        message: "Scheduled tasks dispatch failed",
+        ...result,
+      });
+    }
+
+    return res.status(200).json({
+      message: "Scheduled tasks check executed",
+      ...result,
+    });
+  } catch (err) {
+    console.error("Scheduled tasks cron error:", err);
+    return res.status(500).json({ message: "Scheduled tasks cron execution failed" });
   }
 };

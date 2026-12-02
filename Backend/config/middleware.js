@@ -1,10 +1,10 @@
 // /config/middleware.js
-import cors from "cors";
 import express from "express";
-import morgan from "morgan";
 
+/**
+ * Registers shared request body parsing middleware for the Express app.
+ */
 export const setupMiddleware = (app) => {
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ extended: true }));
-  // app.use(morgan("dev"));
+  app.use(express.json({ limit: "20mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "20mb" }));
 };
