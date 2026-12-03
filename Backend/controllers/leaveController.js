@@ -1,5 +1,6 @@
 import { supabase } from "../config/supabaseClient.js";
 import { createNotificationHelper } from "./notificationController.js";
+import { emitLeaveRealtimeEvent } from "../services/realtimeService.js";
 import {
   isPlaceholderUrl,
   isCloudinaryReference,
@@ -217,7 +218,8 @@ export const applyForLeave = async (req, res) => {
         }
       }
 
-      // Annual balance enforcement (12 scheduled, 12 emergency, 24 total per calendar year)
+      // Annual balance enforcement (unified 30-day pool per calendar year)
+      const ANNUAL_LEAVE_LIMIT = 30;
       const targetYear = cleanStartDate.slice(0, 4);
       const requestedDays =
         Math.round(
@@ -234,37 +236,19 @@ export const applyForLeave = async (req, res) => {
         return diff > 0 ? diff : 1;
       };
 
-      let usedScheduled = 0;
-      let usedEmergency = 0;
+      let usedDays = 0;
       for (const existing of existingActiveLeaves) {
         if (existing.status !== "approved") continue;
         const existStart = toCalendarDateString(existing.start_date);
         const existEnd = toCalendarDateString(existing.end_date) || existStart;
         if (existStart.slice(0, 4) !== targetYear) continue;
-        const days = countDays(existStart, existEnd);
-        if (String(existing.leave_type).toLowerCase() === "emergency") {
-          usedEmergency += days;
-        } else {
-          usedScheduled += days;
-        }
+        usedDays += countDays(existStart, existEnd);
       }
 
-      if (normalizedLeaveType === "emergency" && usedEmergency + requestedDays > 12) {
-        const remaining = Math.max(0, 12 - usedEmergency);
+      if (usedDays + requestedDays > ANNUAL_LEAVE_LIMIT) {
+        const remaining = Math.max(0, ANNUAL_LEAVE_LIMIT - usedDays);
         return res.status(400).json({
-          message: `Insufficient emergency leave balance for ${targetYear}. Remaining: ${remaining} day(s), Requested: ${requestedDays} day(s).`,
-        });
-      }
-      if (normalizedLeaveType === "scheduled" && usedScheduled + requestedDays > 12) {
-        const remaining = Math.max(0, 12 - usedScheduled);
-        return res.status(400).json({
-          message: `Insufficient scheduled leave balance for ${targetYear}. Remaining: ${remaining} day(s), Requested: ${requestedDays} day(s).`,
-        });
-      }
-      if (usedEmergency + usedScheduled + requestedDays > 24) {
-        const remaining = Math.max(0, 24 - (usedEmergency + usedScheduled));
-        return res.status(400).json({
-          message: `Insufficient total annual leave balance for ${targetYear}. Remaining: ${remaining} day(s).`,
+          message: `Insufficient annual leave balance for ${targetYear}. Remaining: ${remaining} day(s) out of ${ANNUAL_LEAVE_LIMIT}, Requested: ${requestedDays} day(s).`,
         });
       }
     }
@@ -347,7 +331,10 @@ export const applyForLeave = async (req, res) => {
       console.error("Error sending leave application notifications:", notifErr);
     }
 
-    return res.status(201).json(formatLeaveRecord(created));
+    const formattedCreated = formatLeaveRecord(created);
+    await emitLeaveRealtimeEvent({ type: "LEAVE_CREATED", leave: formattedCreated });
+
+    return res.status(201).json(formattedCreated);
   } catch (error) {
     console.error("Error in applyForLeave:", error);
     return res
@@ -470,7 +457,10 @@ export const updateLeaveStatus = async (req, res) => {
       console.error("Error sending leave status notification:", notifErr);
     }
 
-    res.status(200).json(formatLeaveRecord(updated));
+    const formattedUpdated = formatLeaveRecord(updated);
+    await emitLeaveRealtimeEvent({ type: "LEAVE_UPDATED", leave: formattedUpdated });
+
+    res.status(200).json(formattedUpdated);
   } catch (error) {
     res.status(500).json({ message: "Server error", error: error.message });
   }

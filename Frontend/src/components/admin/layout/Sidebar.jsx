@@ -9,8 +9,6 @@ import {
   Briefcase,
   Shield,
   FileUp,
-  LogOut,
-  Edit,
   ClipboardList,
   Library,
   FileJson,
@@ -19,7 +17,6 @@ import {
   X,
   CalendarRange,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
 import LogoMark from "../../../assets/udyvexa-mark.png";
 import LogoWhite from "../../../assets/udyvexa-logo-white-text.png";
 
@@ -37,7 +34,6 @@ export const navItems = [
 export default function Sidebar({
   activeTab,
   onChangeTab,
-  onLogout,
   role,
   permissions = {},
   isMobile,
@@ -47,8 +43,6 @@ export default function Sidebar({
   setIsDesktopSidebarCollapsed,
   newTaskCount = 0,
 }) {
-  const navigate = useNavigate();
-
   const notificationCounts = {
     tasks: newTaskCount,
   };
@@ -195,54 +189,6 @@ export default function Sidebar({
             })}
           </ul>
         </nav>
-
-        {/* Bottom Account Actions */}
-        <div className="relative z-10 p-3 border-t border-white/10 bg-black/10 overflow-hidden">
-          {/* Action buttons */}
-          <div className="flex flex-col gap-1.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                onChangeTab("edit-profile");
-                if (isMobile || window.innerWidth < 768) toggleSidebar();
-              }}
-              className="w-full flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer overflow-hidden"
-            >
-              <Edit className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-              <span
-                className={`whitespace-nowrap transition-all duration-200 ${
-                  isDesktopSidebarCollapsed
-                    ? "hidden group-hover:inline max-md:inline"
-                    : "inline"
-                }`}
-              >
-                Edit Profile
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                onLogout();
-                navigate("/");
-              }}
-              className="w-full flex items-center justify-center gap-2 py-2 bg-white/10 hover:bg-rose-500/20 text-slate-200 hover:text-rose-200 border border-white/10 hover:border-rose-400/30 rounded-lg text-xs font-medium transition cursor-pointer overflow-hidden"
-            >
-              <LogOut className="w-3.5 h-3.5 shrink-0 text-rose-400" />
-              <span
-                className={`whitespace-nowrap transition-all duration-200 ${
-                  isDesktopSidebarCollapsed
-                    ? "hidden group-hover:inline max-md:inline"
-                    : "inline"
-                }`}
-              >
-                Sign Out
-              </span>
-            </button>
-          </div>
-        </div>
       </aside>
     </>
   );

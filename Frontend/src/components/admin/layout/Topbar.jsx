@@ -488,13 +488,13 @@ export default function Topbar({
 
           {/* Dropdown Menu */}
           {notificationDropdownOpen && (
-            <div className="absolute right-0 top-full mt-2 w-[calc(100vw-2rem)] max-w-xs sm:max-w-sm sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-50">
+            <div className="fixed inset-x-3 top-[4.75rem] sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-50">
               {/* Header */}
-              <div className="p-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <h3 className="font-bold text-slate-800 text-sm">Notifications</h3>
+              <div className="px-3.5 py-3 sm:p-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h3 className="font-bold text-slate-800 text-sm truncate">Notifications</h3>
                   {unreadCount > 0 && (
-                    <span className="bg-sky-100 text-[#018ffc] text-xs font-semibold px-2 py-0.5 rounded-full">
+                    <span className="bg-sky-100 text-[#018ffc] text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">
                       {unreadCount} new
                     </span>
                   )}
@@ -503,7 +503,7 @@ export default function Topbar({
                   <button
                     type="button"
                     onClick={handleMarkAllRead}
-                    className="text-xs text-[#018ffc] hover:text-[#0070c9] font-semibold flex items-center gap-1 transition cursor-pointer"
+                    className="text-xs text-[#018ffc] hover:text-[#0070c9] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <CheckCheck size={14} /> Mark all read
                   </button>
@@ -511,7 +511,7 @@ export default function Topbar({
               </div>
 
               {/* Notification List */}
-              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+              <div className="max-h-[60vh] sm:max-h-80 overflow-y-auto divide-y divide-slate-100">
                 {unreadNotifications.length > 0 ? (
                   unreadNotifications.map((n) => (
                     <div

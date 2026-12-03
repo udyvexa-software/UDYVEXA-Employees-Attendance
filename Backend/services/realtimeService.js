@@ -125,3 +125,24 @@ export const emitTaskRealtimeEvent = async ({ type, task, notification = null })
   // 3. Always broadcast to supreme admin topic if supreme admin needs global real-time monitoring
   await sendRealtimeUserEvent("supreme_admins", "TASK_EVENT", payload);
 };
+
+/**
+ * Broadcasts real-time leave lifecycle events (LEAVE_CREATED | LEAVE_UPDATED)
+ * to the applicant and Supreme Admin subscribers.
+ */
+export const emitLeaveRealtimeEvent = async ({ type, leave }) => {
+  if (!leave || (!leave.id && !leave._id)) return;
+
+  const userId = leave.userId || leave.user_id || leave.user?.id || leave.user?._id;
+  const payload = {
+    type,
+    leave,
+    userId: userId ? String(userId).trim() : null,
+    timestamp: new Date().toISOString(),
+  };
+
+  if (userId) {
+    await broadcastToChannel(`leave-realtime:${String(userId).trim()}`, "LEAVE_EVENT", payload);
+  }
+  await broadcastToChannel("leave-realtime-supreme", "LEAVE_EVENT", payload);
+};

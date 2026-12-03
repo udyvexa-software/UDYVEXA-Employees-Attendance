@@ -6,9 +6,9 @@ import {
   CalendarRange,
   ChevronRight,
   Send,
-  Sparkles,
 } from "lucide-react";
 import axios from "../../../axiosConfig";
+import { supabase } from "../../../supabaseClient";
 import ToastProvider from "../attendance/Toast";
 import { toDateKeyIST } from "../attendance/AttendanceCalendar";
 import RequestLeaveView from "../leave-management/RequestLeaveView";
@@ -29,8 +29,11 @@ const countInclusiveLeaveDays = (leave) => {
   return diff > 0 ? diff : 1;
 };
 
-function LeaveManagementContent({ role = "Admin" }) {
+const ANNUAL_LEAVE_LIMIT = 30;
+
+function LeaveManagementContent({ role = "Admin", admin }) {
   const isSupreme = role === "Supreme";
+  const userId = admin?.id || admin?._id;
   const [activeSubTab, setActiveSubTab] = useState(
     isSupreme ? "report" : "request"
   );
@@ -73,27 +76,74 @@ function LeaveManagementContent({ role = "Admin" }) {
       fetchSupremeLeaves();
     }
 
-    const intervalId = setInterval(() => {
+    const syncAll = () => {
       fetchEmployeeData();
       if (isSupreme) fetchSupremeLeaves();
-    }, 5000);
+    };
 
-    const handleLeaveUpdated = () => {
-      fetchEmployeeData();
-      if (isSupreme) fetchSupremeLeaves();
-    };
-    const handleHolidayUpdated = () => {
-      fetchEmployeeData();
-    };
+    const intervalId = setInterval(syncAll, 15000);
+
+    const handleLeaveUpdated = () => syncAll();
+    const handleHolidayUpdated = () => fetchEmployeeData();
+
     window.addEventListener("leaveStatusUpdated", handleLeaveUpdated);
     window.addEventListener("holidayUpdated", handleHolidayUpdated);
+
+    const channels = [];
+
+    if (isSupreme) {
+      const supremeBroadcastChannel = supabase
+        .channel("leave-realtime-supreme", {
+          config: { broadcast: { self: true } },
+        })
+        .on("broadcast", { event: "LEAVE_EVENT" }, syncAll)
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "leaves" },
+          syncAll
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "holidays" },
+          () => fetchEmployeeData()
+        )
+        .subscribe();
+      channels.push(supremeBroadcastChannel);
+    } else if (userId) {
+      const cleanId = String(userId).trim();
+      const userLeaveChannel = supabase
+        .channel(`leave-realtime:${cleanId}`, {
+          config: { broadcast: { self: true } },
+        })
+        .on("broadcast", { event: "LEAVE_EVENT" }, syncAll)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "leaves",
+            filter: `user_id=eq.${cleanId}`,
+          },
+          syncAll
+        )
+        .on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: "holidays" },
+          () => fetchEmployeeData()
+        )
+        .subscribe();
+      channels.push(userLeaveChannel);
+    }
 
     return () => {
       clearInterval(intervalId);
       window.removeEventListener("leaveStatusUpdated", handleLeaveUpdated);
       window.removeEventListener("holidayUpdated", handleHolidayUpdated);
+      for (const ch of channels) {
+        supabase.removeChannel(ch);
+      }
     };
-  }, [isSupreme, fetchEmployeeData, fetchSupremeLeaves]);
+  }, [isSupreme, userId, fetchEmployeeData, fetchSupremeLeaves]);
 
   const quota = useMemo(() => {
     const currentYear = toDateKeyIST(new Date().toISOString()).slice(0, 4);
@@ -108,20 +158,20 @@ function LeaveManagementContent({ role = "Admin" }) {
     const approvedScheduledDays = currentYearApproved
       .filter((l) => String(l.leaveType || "").toLowerCase() === "scheduled")
       .reduce((sum, l) => sum + countInclusiveLeaveDays(l), 0);
+    const totalTaken = approvedEmergencyDays + approvedScheduledDays;
     return {
-      emergencyRemaining: Math.max(0, 12 - approvedEmergencyDays),
-      scheduledRemaining: Math.max(0, 12 - approvedScheduledDays),
-      totalRemaining: Math.max(
-        0,
-        24 - (approvedEmergencyDays + approvedScheduledDays)
+      totalLimit: ANNUAL_LEAVE_LIMIT,
+      totalTaken,
+      totalRemaining: Math.max(0, ANNUAL_LEAVE_LIMIT - totalTaken),
+      scheduledTaken: approvedScheduledDays,
+      emergencyTaken: approvedEmergencyDays,
+      usagePercent: Math.min(
+        100,
+        Math.round((totalTaken / ANNUAL_LEAVE_LIMIT) * 100)
       ),
     };
   }, [myLeaves]);
 
-  const pendingPersonalCount = useMemo(
-    () => myLeaves.filter((l) => l.status === "pending").length,
-    [myLeaves]
-  );
   const pendingTeamCount = useMemo(
     () => allLeaves.filter((l) => l.status === "pending").length,
     [allLeaves]
@@ -151,10 +201,8 @@ function LeaveManagementContent({ role = "Admin" }) {
           title: "Holidays",
           subtitle: "Manage company holidays",
           icon: CalendarDays,
-          badge: `${upcomingHolidaysCount} upcoming`,
           accentRing: "border-indigo-500 bg-indigo-50/70",
           iconWrap: "bg-indigo-600 text-white",
-          badgeClass: "bg-indigo-100 text-indigo-700",
         },
       ]
     : [
@@ -163,36 +211,24 @@ function LeaveManagementContent({ role = "Admin" }) {
           title: "Request Leave",
           subtitle: "Apply for leave",
           icon: Send,
-          badge: `${quota.totalRemaining} days left`,
           accentRing: "border-[#018ffc] bg-sky-50/80",
           iconWrap: "bg-[#018ffc] text-white",
-          badgeClass: "bg-sky-100 text-[#018ffc]",
         },
         {
           id: "report",
           title: "Leave Report",
           subtitle: "View your leaves",
           icon: BarChart3,
-          badge:
-            pendingPersonalCount > 0
-              ? `${pendingPersonalCount} pending`
-              : `${myLeaves.length} records`,
           accentRing: "border-emerald-500 bg-emerald-50/70",
           iconWrap: "bg-emerald-600 text-white",
-          badgeClass:
-            pendingPersonalCount > 0
-              ? "bg-amber-100 text-amber-800"
-              : "bg-emerald-100 text-emerald-700",
         },
         {
           id: "holidays",
           title: "Holidays",
           subtitle: "Check holidays",
           icon: CalendarDays,
-          badge: `${upcomingHolidaysCount} upcoming`,
           accentRing: "border-indigo-500 bg-indigo-50/70",
           iconWrap: "bg-indigo-600 text-white",
-          badgeClass: "bg-indigo-100 text-indigo-700",
         },
       ];
 
@@ -214,10 +250,6 @@ function LeaveManagementContent({ role = "Admin" }) {
                 <h2 className="text-xl sm:text-2xl font-black text-[#102B50] tracking-tight">
                   Leave Management
                 </h2>
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-[#018ffc] border border-sky-200/70">
-                  <Sparkles className="w-3 h-3" />
-                  {isSupreme ? "Admin Console" : "Self-Service"}
-                </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
                 {isSupreme
@@ -230,9 +262,9 @@ function LeaveManagementContent({ role = "Admin" }) {
           <div className="flex flex-wrap items-center gap-2.5">
             {!isSupreme ? (
               <div className="px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs">
-                <span className="text-slate-500">Available Quota: </span>
+                <span className="text-slate-500">Leave Utilization: </span>
                 <span className="font-extrabold text-[#102B50] tabular-nums">
-                  {quota.totalRemaining} / 24 days
+                  {quota.totalTaken} / {quota.totalLimit} days
                 </span>
               </div>
             ) : (
@@ -288,11 +320,13 @@ function LeaveManagementContent({ role = "Admin" }) {
                       <p className="text-sm font-bold text-[#102B50]">
                         {pillar.title}
                       </p>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${pillar.badgeClass}`}
-                      >
-                        {pillar.badge}
-                      </span>
+                      {pillar.badge && (
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${pillar.badgeClass}`}
+                        >
+                          {pillar.badge}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5 truncate">
                       {pillar.subtitle}

@@ -11,7 +11,6 @@ import {
   Info,
   Send,
   ShieldAlert,
-  Sparkles,
   Upload,
   X,
   AlertTriangle,
@@ -56,7 +55,14 @@ const QUICK_REASONS = [
 export default function RequestLeaveView({
   leaves = [],
   holidays = [],
-  quota = { totalRemaining: 24, scheduledRemaining: 12, emergencyRemaining: 12 },
+  quota = {
+    totalLimit: 30,
+    totalTaken: 0,
+    totalRemaining: 30,
+    scheduledTaken: 0,
+    emergencyTaken: 0,
+    usagePercent: 0,
+  },
   onLeaveSubmitted,
   onNavigateTab,
 }) {
@@ -365,10 +371,6 @@ export default function RequestLeaveView({
               </p>
             </div>
           </div>
-          <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full bg-slate-100 text-slate-600">
-            <Sparkles className="w-3.5 h-3.5 text-[#018ffc]" />
-            Instant Validation
-          </span>
         </div>
 
         {/* Leave Category Selector Cards */}
@@ -396,9 +398,6 @@ export default function RequestLeaveView({
                 >
                   <CalendarClock className="w-4 h-4" />
                 </span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">
-                  {quota.scheduledRemaining} left
-                </span>
               </div>
               <p className="text-sm font-bold text-slate-900">Scheduled Leave</p>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -424,9 +423,6 @@ export default function RequestLeaveView({
                   }`}
                 >
                   <ShieldAlert className="w-4 h-4" />
-                </span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                  {quota.emergencyRemaining} left
                 </span>
               </div>
               <p className="text-sm font-bold text-slate-900">Emergency Leave</p>
@@ -780,37 +776,55 @@ export default function RequestLeaveView({
             </button>
           </div>
 
-          <div className="space-y-3">
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="font-semibold text-slate-600">Scheduled Quota</span>
-                <span className="font-bold text-slate-900 tabular-nums">
-                  {quota.scheduledRemaining} / 12 left
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#018ffc] transition-all"
-                  style={{ width: `${Math.max(0, Math.min(100, (quota.scheduledRemaining / 12) * 100))}%` }}
-                />
-              </div>
-            </div>
+          {(() => {
+            const totalLimit = quota?.totalLimit ?? 30;
+            const totalTaken = quota?.totalTaken ?? 0;
+            const totalRemaining =
+              quota?.totalRemaining ?? Math.max(0, totalLimit - totalTaken);
+            const usagePercent =
+              quota?.usagePercent ??
+              Math.min(100, Math.round((totalTaken / totalLimit) * 100));
+            const barColor =
+              usagePercent >= 100
+                ? "bg-rose-500"
+                : usagePercent >= 80
+                ? "bg-amber-500"
+                : "bg-gradient-to-r from-[#018ffc] to-[#38bdf8]";
 
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="font-semibold text-slate-600">Emergency Quota</span>
-                <span className="font-bold text-slate-900 tabular-nums">
-                  {quota.emergencyRemaining} / 12 left
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+            return (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-600">
+                    Total Leaves Taken
+                  </span>
+                  <span className="font-extrabold text-[#102B50] tabular-nums">
+                    {totalTaken} / {totalLimit} days
+                  </span>
+                </div>
+
                 <div
-                  className="h-full rounded-full bg-amber-500 transition-all"
-                  style={{ width: `${Math.max(0, Math.min(100, (quota.emergencyRemaining / 12) * 100))}%` }}
-                />
+                  className="h-2.5 rounded-full bg-slate-100 overflow-hidden"
+                  role="progressbar"
+                  aria-valuenow={totalTaken}
+                  aria-valuemin={0}
+                  aria-valuemax={totalLimit}
+                  aria-label="Annual leave utilization"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+                    style={{ width: `${usagePercent}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>{totalRemaining} days remaining</span>
+                  <span className="font-semibold tabular-nums">
+                    {usagePercent}% used
+                  </span>
+                </div>
               </div>
-            </div>
-          </div>
+            );
+          })()}
         </div>
 
         {/* Policy Highlights */}

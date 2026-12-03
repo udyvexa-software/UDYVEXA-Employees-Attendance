@@ -166,7 +166,6 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
       <Sidebar
         activeTab={activeTab}
         onChangeTab={handleTabChange}
-        onLogout={onLogout}
         role={admin.role}
         permissions={admin.permissions}
         isMobile={isMobile}

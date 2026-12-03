@@ -7,7 +7,6 @@ import {
   AlertCircle,
   Eye,
   EyeOff,
-  ShieldCheck,
   ArrowRight,
   Loader2,
 } from "lucide-react";
@@ -59,7 +58,12 @@ export default function AdminLogin({ onLogin }) {
 
   return (
     <div className="min-h-screen w-full grid lg:grid-cols-12 bg-white text-slate-800">
-      {/* LEFT WORKSPACE: Left-Aligned Editorial Sign-In */}
+      {/* LEFT VISUAL STAGE: Software Company Telemetry Showcase */}
+      <div className="hidden lg:block lg:col-span-7">
+        <LoginShowcase authStage={authStage} />
+      </div>
+
+      {/* RIGHT WORKSPACE: Editorial Sign-In */}
       <div className="lg:col-span-5 flex flex-col justify-between px-6 sm:px-10 xl:px-14 py-8 bg-white relative">
         {/* Top Brand Row */}
         <motion.div
@@ -73,18 +77,14 @@ export default function AdminLogin({ onLogin }) {
             alt="UDYVEXA"
             className="h-9 w-auto object-contain"
           />
-          <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-sky-50 text-[#018ffc] border border-sky-200/70 inline-flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            Enterprise Portal
-          </span>
         </motion.div>
 
         {/* Main Sign-In Form Block */}
         <motion.div
-          initial={{ opacity: 0, x: -18 }}
+          initial={{ opacity: 0, x: 18 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.45, delay: 0.08 }}
-          className="w-full max-w-md mx-auto lg:mx-0 my-auto py-10"
+          className="w-full max-w-md mx-auto my-auto py-10"
         >
           <div className="mb-8">
             <span className="inline-block text-[11px] font-bold uppercase tracking-[0.18em] text-[#018ffc] mb-2">
@@ -204,11 +204,6 @@ export default function AdminLogin({ onLogin }) {
           <span>UDYVEXA Software &amp; Digital Technologies Pvt. Ltd.</span>
           <span className="font-semibold text-slate-500">TLS 1.3 Secured</span>
         </div>
-      </div>
-
-      {/* RIGHT VISUAL STAGE: Software Company Telemetry Showcase */}
-      <div className="hidden lg:block lg:col-span-7">
-        <LoginShowcase authStage={authStage} />
       </div>
 
       <CookieConsent onAccept={accept} />

@@ -39,7 +39,14 @@ const getDayCount = (startStr, endStr) => {
 
 export default function EmployeeLeaveReportView({
   leaves = [],
-  quota = { totalRemaining: 24, scheduledRemaining: 12, emergencyRemaining: 12 },
+  quota = {
+    totalLimit: 30,
+    totalTaken: 0,
+    totalRemaining: 30,
+    scheduledTaken: 0,
+    emergencyTaken: 0,
+    usagePercent: 0,
+  },
   onRefresh,
   onNavigateTab,
 }) {
@@ -135,11 +142,13 @@ export default function EmployeeLeaveReportView({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold text-slate-500">Remaining Balance</p>
+            <p className="text-xs font-semibold text-slate-500">Leave Utilization</p>
             <p className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums">
-              {quota.totalRemaining}
+              {quota.totalTaken ?? 0} / {quota.totalLimit ?? 30}
             </p>
-            <p className="text-[11px] font-semibold text-[#018ffc]">Of 24 annual days</p>
+            <p className="text-[11px] font-semibold text-[#018ffc]">
+              {quota.totalRemaining ?? 30} days remaining
+            </p>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-sky-50 text-[#018ffc] flex items-center justify-center border border-sky-100">
             <Coffee className="w-5 h-5" />
@@ -148,11 +157,11 @@ export default function EmployeeLeaveReportView({
 
         <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold text-slate-500">Scheduled Left</p>
+            <p className="text-xs font-semibold text-slate-500">Scheduled Taken</p>
             <p className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums">
-              {quota.scheduledRemaining}
+              {quota.scheduledTaken ?? 0}
             </p>
-            <p className="text-[11px] font-semibold text-purple-600">12 allocated / yr</p>
+            <p className="text-[11px] font-semibold text-purple-600">Shared 30-day pool</p>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center border border-purple-100">
             <Calendar className="w-5 h-5" />
@@ -161,11 +170,11 @@ export default function EmployeeLeaveReportView({
 
         <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
           <div>
-            <p className="text-xs font-semibold text-slate-500">Emergency Left</p>
+            <p className="text-xs font-semibold text-slate-500">Emergency Taken</p>
             <p className="text-2xl font-black text-slate-900 mt-0.5 tabular-nums">
-              {quota.emergencyRemaining}
+              {quota.emergencyTaken ?? 0}
             </p>
-            <p className="text-[11px] font-semibold text-amber-600">12 allocated / yr</p>
+            <p className="text-[11px] font-semibold text-amber-600">Shared 30-day pool</p>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100">
             <AlertCircle className="w-5 h-5" />

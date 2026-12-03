@@ -51,9 +51,9 @@ export default function LeavesReportSection({ setShowLeavesReport }) {
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [selectedLeaveForUpload, setSelectedLeaveForUpload] = useState(null);
   const [leaves, setLeaves] = useState([]);
-  const [totalLeavesCount, setTotalLeavesCount] = useState(24);
-  const [emergencyLeavesCount, setEmergencyLeavesCount] = useState(12);
-  const [scheduledLeavesCount, setScheduledLeavesCount] = useState(12);
+  const [totalTakenCount, setTotalTakenCount] = useState(0);
+  const [emergencyLeavesCount, setEmergencyLeavesCount] = useState(0);
+  const [scheduledLeavesCount, setScheduledLeavesCount] = useState(0);
   const [loadingDocId, setLoadingDocId] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const { pushToast } = useToast();
@@ -62,7 +62,7 @@ export default function LeavesReportSection({ setShowLeavesReport }) {
     try {
       const response = await axios.get("/leaves");
       setLeaves(response.data);
-      // Recalculate remaining days based on approved leave durations
+      // Recalculate taken days based on approved leave durations (unified 30-day pool)
       const approvedEmergencyDays = response.data
         .filter((l) => l.leaveType === "emergency" && l.status === "approved")
         .reduce((sum, l) => sum + countInclusiveLeaveDays(l), 0);
@@ -70,11 +70,9 @@ export default function LeavesReportSection({ setShowLeavesReport }) {
         .filter((l) => l.leaveType === "scheduled" && l.status === "approved")
         .reduce((sum, l) => sum + countInclusiveLeaveDays(l), 0);
 
-      setEmergencyLeavesCount(Math.max(0, 12 - approvedEmergencyDays));
-      setScheduledLeavesCount(Math.max(0, 12 - approvedScheduledDays));
-      setTotalLeavesCount(
-        Math.max(0, 24 - (approvedEmergencyDays + approvedScheduledDays))
-      );
+      setEmergencyLeavesCount(approvedEmergencyDays);
+      setScheduledLeavesCount(approvedScheduledDays);
+      setTotalTakenCount(approvedEmergencyDays + approvedScheduledDays);
     } catch (error) {
       pushToast({
         title: "Error fetching leave history",
@@ -206,43 +204,45 @@ export default function LeavesReportSection({ setShowLeavesReport }) {
             Staff Portal • UDYVEXA Technologies
           </span>
           <span className="text-[11px] text-sky-600 font-medium">
-            Annual Quota: 24 Paid Days
+            Annual Quota: 30 Paid Days
           </span>
         </div>
       </div>
 
       {/* 2. Four KPI Summary Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Available Balance */}
+        {/* Leave Utilization */}
         <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between">
           <div className="space-y-1">
-            <p className="text-xs font-semibold text-slate-500">Remaining Balance</p>
-            <p className="text-2xl font-black text-slate-900">{totalLeavesCount}</p>
-            <p className="text-[11px] font-semibold text-sky-600">Total days available</p>
+            <p className="text-xs font-semibold text-slate-500">Leave Utilization</p>
+            <p className="text-2xl font-black text-slate-900">{totalTakenCount} / 30</p>
+            <p className="text-[11px] font-semibold text-sky-600">
+              {Math.max(0, 30 - totalTakenCount)} days remaining
+            </p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-sky-50 text-[#018ffc] flex items-center justify-center border border-sky-100 shadow-2xs">
             <Coffee className="w-6 h-6" />
           </div>
         </div>
 
-        {/* Emergency Leaves Left */}
+        {/* Emergency Leaves Taken */}
         <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between">
           <div className="space-y-1">
-            <p className="text-xs font-semibold text-slate-500">Emergency Leaves</p>
+            <p className="text-xs font-semibold text-slate-500">Emergency Taken</p>
             <p className="text-2xl font-black text-slate-900">{emergencyLeavesCount}</p>
-            <p className="text-[11px] font-semibold text-amber-600">12 allocated / yr</p>
+            <p className="text-[11px] font-semibold text-amber-600">Shared 30-day pool</p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-100 shadow-2xs">
             <AlertCircle className="w-6 h-6" />
           </div>
         </div>
 
-        {/* Scheduled Leaves Left */}
+        {/* Scheduled Leaves Taken */}
         <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between">
           <div className="space-y-1">
-            <p className="text-xs font-semibold text-slate-500">Scheduled Leaves</p>
+            <p className="text-xs font-semibold text-slate-500">Scheduled Taken</p>
             <p className="text-2xl font-black text-slate-900">{scheduledLeavesCount}</p>
-            <p className="text-[11px] font-semibold text-purple-600">12 allocated / yr</p>
+            <p className="text-[11px] font-semibold text-purple-600">Shared 30-day pool</p>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center border border-purple-100 shadow-2xs">
             <Calendar className="w-6 h-6" />
