@@ -70,6 +70,7 @@ export default function AttendanceSection({
             today={data.today}
             recent={data.recent}
             onMark={mark}
+            onRefresh={fetchMyAttendance}
             admin={admin}
             loading={loading}
             refreshing={refreshing}

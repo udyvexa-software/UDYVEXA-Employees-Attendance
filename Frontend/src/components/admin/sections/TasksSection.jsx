@@ -1323,15 +1323,6 @@ const TasksSection = ({
                   Daily Updates
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setIsCreateUpdateModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-[#102B50] hover:bg-sky-50 text-xs font-bold shadow-xs transition cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5 text-[#1677E8]" />
-                <span>Log Standup</span>
-              </button>
             </div>
           </div>
         </div>

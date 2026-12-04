@@ -643,7 +643,7 @@ export default function Topbar({
                   className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 hover:text-red-700 transition cursor-pointer font-medium"
                 >
                   <LogOut className="w-4 h-4 text-red-500" />
-                  Sign Out
+                  Logout
                 </button>
               </div>
             </div>

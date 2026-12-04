@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useCallback, lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useNavigate,
+} from "react-router-dom";
 import axios from "./axiosConfig";
 import GlobalLoader from "./components/admin/layout/GlobalLoader";
 import "primereact/resources/themes/lara-light-blue/theme.css";
@@ -9,12 +15,18 @@ import "primeicons/primeicons.css";
 const AdminLogin = lazy(() => import("./components/AdminLogin"));
 const AdminDashboard = lazy(() => import("./components/admin/AdminDashboard"));
 
-function App() {
+function AppRoutes() {
   const [adminInfo, setAdminInfo] = useState(null);
   const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
 
   // Derived state for authentication status
   const isAuthenticated = !!adminInfo;
+
+  const resetTabAndNavigateToRoot = useCallback(() => {
+    localStorage.removeItem("adminActiveTab");
+    navigate("/admin", { replace: true });
+  }, [navigate]);
 
   // Global 401 interceptor: clear stale session state if cookie expires mid-session
   useEffect(() => {
@@ -30,6 +42,7 @@ function App() {
         ) {
           setAdminInfo(null);
           localStorage.removeItem("adminInfo");
+          resetTabAndNavigateToRoot();
         }
         return Promise.reject(error);
       }
@@ -37,7 +50,7 @@ function App() {
     return () => {
       axios.interceptors.response.eject(interceptorId);
     };
-  }, []);
+  }, [resetTabAndNavigateToRoot]);
 
   // Verify active cookie session before mounting dashboard
   useEffect(() => {
@@ -61,6 +74,7 @@ function App() {
   }, []);
 
   const handleLogin = (adminData) => {
+    resetTabAndNavigateToRoot();
     if (adminData && typeof adminData === "object") {
       setAdminInfo(adminData);
       localStorage.setItem("adminInfo", JSON.stringify(adminData));
@@ -81,6 +95,7 @@ function App() {
     } finally {
       setAdminInfo(null);
       localStorage.removeItem("adminInfo");
+      resetTabAndNavigateToRoot();
     }
   };
 
@@ -102,29 +117,35 @@ function App() {
   }
 
   return (
-    <BrowserRouter>
-      <Suspense fallback={<GlobalLoader visible={true} />}>
-        <Routes>
-          {/* Admin routes */}
-          <Route
-            path="/admin"
-            element={
-              isAuthenticated ? (
-                <AdminDashboard
-                  admin={adminInfo}
-                  onLogout={handleLogout}
-                  onUpdateAdmin={handleUpdateAdmin}
-                />
-              ) : (
-                <AdminLogin onLogin={handleLogin} />
-              )
-            }
-          />
+    <Suspense fallback={<GlobalLoader visible={true} />}>
+      <Routes>
+        {/* Admin routes */}
+        <Route
+          path="/admin"
+          element={
+            isAuthenticated ? (
+              <AdminDashboard
+                admin={adminInfo}
+                onLogout={handleLogout}
+                onUpdateAdmin={handleUpdateAdmin}
+              />
+            ) : (
+              <AdminLogin onLogin={handleLogin} />
+            )
+          }
+        />
 
-          {/* Default redirect */}
-          <Route path="*" element={<Navigate to="/admin" replace />} />
-        </Routes>
-      </Suspense>
+        {/* Default redirect */}
+        <Route path="*" element={<Navigate to="/admin" replace />} />
+      </Routes>
+    </Suspense>
+  );
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AppRoutes />
     </BrowserRouter>
   );
 }

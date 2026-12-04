@@ -17,7 +17,7 @@ export default function CookieConsent({ onAccept }) {
 
   const declineCookies = () => {
     alert(
-      "Cookies are required for login. You won't be able to sign in without accepting cookies."
+      "Cookies are required for login. You won't be able to log in without accepting cookies."
     );
   };
 
@@ -33,7 +33,7 @@ export default function CookieConsent({ onAccept }) {
               We Value Your Privacy
             </h3>
             <p className="text-slate-600 text-sm mt-1 leading-relaxed">
-              To sign in securely, we use cookies to store your authentication
+              To log in securely, we use cookies to store your authentication
               session. Please allow cookies to continue.
             </p>
           </div>

@@ -99,11 +99,23 @@ export default function NormalView({
   today = {},
   recent = [],
   onMark,
+  onRefresh,
   admin,
   loading: parentLoading = false,
 }) {
-  const safeToday = today || {};
-  const todayLogs = useMemo(() => safeToday?.logs || [], [safeToday]);
+  const safeToday = useMemo(() => today || {}, [today]);
+
+  const [todayKey, setTodayKey] = useState(() =>
+    toDateKeyIST(new Date().toISOString())
+  );
+  const todayRecordDateKey = safeToday?.date
+    ? toDateKeyIST(safeToday.date)
+    : todayKey;
+  const isTodayRecord = todayRecordDateKey === todayKey;
+  const todayLogs = useMemo(
+    () => (isTodayRecord ? safeToday?.logs || [] : []),
+    [isTodayRecord, safeToday]
+  );
 
   const [pending, setPending] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -117,8 +129,23 @@ export default function NormalView({
   const [cooldownTimer, setCooldownTimer] = useState(0); // in seconds
   const { pushToast } = useToast();
 
-  const todayKey = toDateKeyIST(new Date().toISOString());
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
+
+  // Detect IST midnight rollover so Punch IN automatically re-enables on the next day
+  useEffect(() => {
+    const checkDateRollover = () => {
+      const nextKey = toDateKeyIST(new Date().toISOString());
+      if (nextKey !== todayKey) {
+        setTodayKey(nextKey);
+        setSelectedDateKey((prev) => (prev === todayKey ? nextKey : prev));
+        setCooldownActive(false);
+        setCooldownTimer(0);
+        onRefresh?.();
+      }
+    };
+    const intervalId = setInterval(checkDateRollover, 30000);
+    return () => clearInterval(intervalId);
+  }, [todayKey, onRefresh]);
   const [calendarCursor, setCalendarCursor] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
@@ -215,11 +242,14 @@ export default function NormalView({
             intent: "success",
           });
           showConfetti(type);
-          if (type === "OUT") {
+          if (type === "IN") {
+            setCooldownActive(true);
+            setCooldownTimer(Math.round(getCooldownDuration() / 1000));
+          } else if (type === "OUT") {
             setCreateUpdateModalOpen(true);
+            setCooldownActive(false);
+            setCooldownTimer(0);
           }
-          setCooldownActive(true);
-          setCooldownTimer(Math.round(getCooldownDuration() / 1000));
         } else if (res?.requireReason) {
           setPending({ type });
           setModalOpen(true);
@@ -258,16 +288,19 @@ export default function NormalView({
       });
   };
 
+  const isOnLeaveToday = isTodayRecord && safeToday?.status === "Leave";
+
   const mainButtonText = useMemo(() => {
     if (loading) return !hasIn ? "Punching IN..." : "Punching OUT...";
+    if (hasIn && hasOut) return "Punch IN";
     if (cooldownActive) {
       const minutes = Math.floor(cooldownTimer / 60);
       const seconds = cooldownTimer % 60;
       return `Wait ${minutes}:${seconds < 10 ? "0" : ""}${seconds}`;
     }
-    if (safeToday?.status === "Leave") return "On Leave";
-    return !hasIn ? "Punch IN" : !hasOut ? "Punch OUT" : "Completed";
-  }, [loading, cooldownActive, cooldownTimer, safeToday?.status, hasIn, hasOut]);
+    if (isOnLeaveToday) return "On Leave";
+    return !hasIn ? "Punch IN" : "Punch OUT";
+  }, [loading, cooldownActive, cooldownTimer, isOnLeaveToday, hasIn, hasOut]);
 
   const { logsByDate, holidaysByDate, leavesByDate } = useMemo(
     () => buildAttendanceMaps(recent, todayLogs, holidays, userLeaves),
@@ -345,7 +378,7 @@ export default function NormalView({
 
   // Workday Status Block (Center of Welcome Banner)
   const workdayStatus = useMemo(() => {
-    if (safeToday?.status === "Leave") {
+    if (isOnLeaveToday) {
       return {
         label: "On Leave",
         detail: "Approved leave recorded for today",
@@ -379,13 +412,13 @@ export default function NormalView({
       icon: Clock,
       iconClass: "text-sky-300",
     };
-  }, [safeToday?.status, hasIn, hasOut, clockInLog, clockOutLog]);
+  }, [isOnLeaveToday, hasIn, hasOut, clockInLog, clockOutLog]);
 
   const isPrimaryDisabled =
     loading ||
     (hasIn && hasOut) ||
     cooldownActive ||
-    safeToday?.status === "Leave";
+    isOnLeaveToday;
 
   const WorkdayIcon = workdayStatus.icon;
 
@@ -496,12 +529,10 @@ export default function NormalView({
             >
               {loading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : !cooldownActive && safeToday?.status !== "Leave" && !(hasIn && hasOut) ? (
-                !hasIn ? (
-                  <Play className="w-3 h-3 fill-current" />
-                ) : (
-                  <Square className="w-3 h-3 fill-current" />
-                )
+              ) : (hasIn && hasOut) || (!cooldownActive && !isOnLeaveToday && !hasIn) ? (
+                <Play className="w-3 h-3 fill-current" />
+              ) : !cooldownActive && !isOnLeaveToday ? (
+                <Square className="w-3 h-3 fill-current" />
               ) : null}
               <span>{mainButtonText}</span>
               {!isPrimaryDisabled && <ArrowRight className="w-3.5 h-3.5" />}
