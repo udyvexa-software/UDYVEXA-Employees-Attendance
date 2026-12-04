@@ -25,7 +25,7 @@ function AppRoutes() {
 
   const resetTabAndNavigateToRoot = useCallback(() => {
     localStorage.removeItem("adminActiveTab");
-    navigate("/admin", { replace: true });
+    navigate("/", { replace: true });
   }, [navigate]);
 
   // Global 401 interceptor: clear stale session state if cookie expires mid-session
@@ -119,9 +119,9 @@ function AppRoutes() {
   return (
     <Suspense fallback={<GlobalLoader visible={true} />}>
       <Routes>
-        {/* Admin routes */}
+        {/* Primary Workforce Portal route */}
         <Route
-          path="/admin"
+          path="/"
           element={
             isAuthenticated ? (
               <AdminDashboard
@@ -135,8 +135,8 @@ function AppRoutes() {
           }
         />
 
-        {/* Default redirect */}
-        <Route path="*" element={<Navigate to="/admin" replace />} />
+        {/* Redirect legacy /admin and unknown paths to root */}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>
   );

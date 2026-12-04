@@ -107,7 +107,7 @@ export default function AdminLogin({ onLogin }) {
 
           <div className="mb-6">
             <span className="inline-block text-[10.5px] font-bold uppercase tracking-[0.18em] text-sky-300 mb-1.5">
-              Administration Console
+              Workforce Portal
             </span>
             <h1 className="text-2xl sm:text-[28px] font-black text-white tracking-tight leading-tight">
               Login to Portal
@@ -155,7 +155,7 @@ export default function AdminLogin({ onLogin }) {
                   onBlur={() => setFocusedField(null)}
                   required
                   className="w-full pl-10 pr-4 py-2.5 sm:py-3 text-sm border border-sky-200/20 rounded-xl focus:border-[#38bdf8] focus:ring-4 focus:ring-[#38bdf8]/20 outline-none transition bg-[#051126]/65 focus:bg-[#081b3b]/80 text-white placeholder:text-slate-400"
-                  placeholder="admin@udyvexa.com"
+                  placeholder="name@udyvexa.com"
                   autoComplete="email"
                 />
               </div>

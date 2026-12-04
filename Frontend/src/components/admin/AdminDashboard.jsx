@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
 import axios from "../../axiosConfig";
 import Sidebar, { navItems } from "./layout/Sidebar";
 import Topbar from "./layout/Topbar";
@@ -8,7 +7,9 @@ import SectionRenderer from "./SectionRenderer";
 import NoAccess from "./layout/NoAccess";
 
 const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [requestedTab, setRequestedTab] = useState(() =>
+    localStorage.getItem("adminActiveTab")
+  );
 
   const [showWelcome, setShowWelcome] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -33,9 +34,6 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
 
   const firstAllowedItem = navItems.find((item) => hasPermission(item.id));
 
-  const requestedTab =
-    searchParams.get("tab") || localStorage.getItem("adminActiveTab");
-
   let activeTab = "attendance";
   if (admin) {
     if (admin.role === "Supreme") {
@@ -54,20 +52,16 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
     }
   }
 
-  // Pure tab change handler driving React Router URL location
-  const handleTabChange = useCallback(
-    (tabId) => {
-      if (!tabId) return;
-      console.log("Sidebar navigation clicked:", tabId);
-      if (tabId === "tasks") {
-        setNewTaskCount(0);
-        axios.post("/tasks/mark-seen").catch(() => {});
-      }
-      localStorage.setItem("adminActiveTab", tabId);
-      setSearchParams({ tab: tabId }, { replace: true });
-    },
-    [setSearchParams]
-  );
+  // Pure state-driven tab handler keeping the browser URL cleanly at "/"
+  const handleTabChange = useCallback((tabId) => {
+    if (!tabId) return;
+    if (tabId === "tasks") {
+      setNewTaskCount(0);
+      axios.post("/tasks/mark-seen").catch(() => {});
+    }
+    localStorage.setItem("adminActiveTab", tabId);
+    setRequestedTab(tabId);
+  }, []);
 
   // Logic to show WelcomePopup on first login of the day
   useEffect(() => {
@@ -82,13 +76,6 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
   const handleRefresh = () => {
     setRefreshKey((oldKey) => oldKey + 1);
   };
-
-  // Sync default tab into URL if searchParams tab is missing
-  useEffect(() => {
-    if (admin && !searchParams.get("tab")) {
-      setSearchParams({ tab: activeTab }, { replace: true });
-    }
-  }, [admin, searchParams, activeTab, setSearchParams]);
 
   // Immediately clear new task badge when activeTab is tasks
   useEffect(() => {
