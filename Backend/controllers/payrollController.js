@@ -325,16 +325,18 @@ export const createPayslip = async (req, res) => {
     const newPayslip = {
       _id: Math.random().toString(36).slice(2, 11),
       ...payslipData,
+      isAssigned: false,
+      assignedAt: null,
+      revokedAt: null,
+      assignedCount: 0,
       createdAt: new Date().toISOString(),
     };
     payslips.push(newPayslip);
 
-    const { data: updated, error } = await supabase
+    const { error } = await supabase
       .from("payroll_members")
-      .update({ payslips })
-      .eq("id", payrollMemberId)
-      .select()
-      .single();
+      .update({ payslips, updated_at: new Date().toISOString() })
+      .eq("id", payrollMemberId);
 
     if (error) throw error;
     res.status(201).json(newPayslip);
@@ -393,6 +395,64 @@ export const getPayslips = async (req, res) => {
   }
 };
 
+export const updatePayslipPermission = async (req, res) => {
+  try {
+    const { memberId, payslipId } = req.params;
+    const { isAssigned } = req.body || {};
+
+    if (typeof isAssigned !== "boolean") {
+      return res.status(400).json({ message: "isAssigned boolean is required." });
+    }
+
+    const { data: member, error: fetchError } = await supabase
+      .from("payroll_members")
+      .select("id, payslips")
+      .eq("id", memberId)
+      .maybeSingle();
+
+    if (fetchError) throw fetchError;
+    if (!member) {
+      return res.status(404).json({ message: "Payroll member not found." });
+    }
+
+    const existingPayslips = Array.isArray(member.payslips) ? member.payslips : [];
+    let updatedPayslip = null;
+
+    const updatedPayslips = existingPayslips.map((p) => {
+      if (String(p._id || p.id) !== String(payslipId)) return p;
+      const now = new Date().toISOString();
+      const prevCount = Number(p.assignedCount) || 0;
+      updatedPayslip = {
+        ...p,
+        isAssigned,
+        assignedAt: isAssigned ? now : p.assignedAt || null,
+        revokedAt: isAssigned ? null : now,
+        assignedCount: isAssigned ? prevCount + 1 : prevCount,
+      };
+      return updatedPayslip;
+    });
+
+    if (!updatedPayslip) {
+      return res.status(404).json({ message: "Payslip not found." });
+    }
+
+    const { error: updateError } = await supabase
+      .from("payroll_members")
+      .update({
+        payslips: updatedPayslips,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", memberId);
+
+    if (updateError) throw updateError;
+
+    res.json(updatedPayslip);
+  } catch (error) {
+    console.error("Error updating payslip permission:", error);
+    res.status(500).json({ message: "Server error" });
+  }
+};
+
 export const getMyPayslips = async (req, res) => {
   try {
     const adminId = req.admin?.id || req.admin?._id;
@@ -408,10 +468,13 @@ export const getMyPayslips = async (req, res) => {
     }
 
     const formattedMember = formatPayrollMember(member);
-    const payslips = (Array.isArray(member.payslips) ? member.payslips : []).map((p) => ({
-      ...p,
-      payrollMemberId: formattedMember,
-    }));
+    const payslips = (Array.isArray(member.payslips) ? member.payslips : [])
+      .filter((p) => p.isAssigned === true)
+      .map((p) => ({
+        ...p,
+        payrollMemberId: formattedMember,
+      }))
+      .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
 
     res.json(payslips);
   } catch (error) {

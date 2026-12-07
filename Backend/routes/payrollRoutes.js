@@ -8,6 +8,7 @@ import {
   deletePayrollMember,
   createPayslip,
   getPayslips,
+  updatePayslipPermission,
   getMyPayslips,
 } from "../controllers/payrollController.js";
 
@@ -30,6 +31,12 @@ router.put("/members/:id", verifyAuth, canAccessPayroll, updatePayrollMember);
 router.delete("/members/:id", verifyAuth, canAccessPayroll, deletePayrollMember);
 router.post("/payslips", verifyAuth, canAccessPayroll, createPayslip);
 router.get("/payslips", verifyAuth, canAccessPayroll, getPayslips);
+router.patch(
+  "/payslips/:memberId/:payslipId/permission",
+  verifyAuth,
+  canAccessPayroll,
+  updatePayslipPermission
+);
 
 // Route for normal admins to get their own payslips
 router.get("/payslips/my", verifyAuth, getMyPayslips);
