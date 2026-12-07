@@ -156,39 +156,39 @@ export const PayslipTemplate = ({
 
         {/* Corporate Blue Cycle / Payable / LOP / Verified Banner */}
         <div
-          className="mt-4 rounded-xl px-6 py-3.5 text-white grid grid-cols-[1fr_1fr_1fr_auto] items-center gap-4 shadow-sm"
+          className="mt-4 rounded-xl px-6 py-2 text-white grid grid-cols-[1fr_1fr_1fr_auto] items-center gap-4 shadow-sm"
           style={{
             background: "linear-gradient(135deg, #004b9a 0%, #0066cc 55%, #018ffc 100%)",
           }}
         >
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100">
+            <p className="text-[9.5px] font-bold uppercase tracking-wider text-blue-100 leading-none">
               Cycle Days
             </p>
-            <p className="mt-0.5 text-[15px] font-extrabold text-white tabular-nums">
+            <p className="mt-1 text-[14px] font-extrabold text-white tabular-nums leading-none">
               {totalDays} Days
             </p>
           </div>
 
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100">
+            <p className="text-[9.5px] font-bold uppercase tracking-wider text-blue-100 leading-none">
               Payable Days
             </p>
-            <p className="mt-0.5 text-[15px] font-extrabold text-white tabular-nums">
+            <p className="mt-1 text-[14px] font-extrabold text-white tabular-nums leading-none">
               {payableDays} Days
             </p>
           </div>
 
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100">
+            <p className="text-[9.5px] font-bold uppercase tracking-wider text-blue-100 leading-none">
               LOP Days
             </p>
-            <p className="mt-0.5 text-[15px] font-extrabold text-white tabular-nums">
+            <p className="mt-1 text-[14px] font-extrabold text-white tabular-nums leading-none">
               {lopDays} Days
             </p>
           </div>
 
-          <span className="px-3.5 py-1.5 rounded-full text-[11.5px] font-bold bg-white/20 border border-white/40 text-white whitespace-nowrap">
+          <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/20 border border-white/40 text-white whitespace-nowrap leading-none">
             &#10003; Verified
           </span>
         </div>
@@ -261,40 +261,40 @@ export const PayslipTemplate = ({
         {/* Summary & Amount in Words */}
         <div className="mt-6 border border-blue-200 rounded-xl overflow-hidden bg-white/85">
           <div className="grid grid-cols-[1fr_1fr_1.25fr]">
-            <div className="px-5 py-4 border-r border-blue-100">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+            <div className="px-5 py-2.5 border-r border-blue-100">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 leading-tight">
                 Gross Earnings
               </p>
-              <p className="mt-1 text-[19px] font-extrabold text-slate-900 tabular-nums">
+              <p className="mt-0.5 text-[17px] font-extrabold text-slate-900 tabular-nums leading-tight">
                 {formatINR(gross)}
               </p>
             </div>
 
-            <div className="px-5 py-4 border-r border-blue-100">
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+            <div className="px-5 py-2.5 border-r border-blue-100">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 leading-tight">
                 Total Deductions
               </p>
-              <p className="mt-1 text-[19px] font-extrabold text-slate-900 tabular-nums">
+              <p className="mt-0.5 text-[17px] font-extrabold text-slate-900 tabular-nums leading-tight">
                 {formatINR(totalDeductions)}
               </p>
             </div>
 
             <div
-              className="px-5 py-4 text-white"
+              className="px-5 py-2.5 text-white"
               style={{
                 background: "linear-gradient(135deg, #004b9a 0%, #0066cc 60%, #018ffc 100%)",
               }}
             >
-              <p className="text-[10.5px] font-bold uppercase tracking-wider text-blue-100">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100 leading-tight">
                 Net Salary Payable
               </p>
-              <p className="mt-1 text-[22px] font-black text-white tabular-nums">
+              <p className="mt-0.5 text-[19px] font-black text-white tabular-nums leading-tight">
                 {formatINR(net)}
               </p>
             </div>
           </div>
 
-          <div className="px-5 py-3 bg-blue-50/90 border-t border-blue-100 text-[11.5px] text-blue-900">
+          <div className="px-5 py-1.5 bg-blue-50/90 border-t border-blue-100 text-[11px] text-blue-900">
             Amount in Words:{" "}
             <strong className="text-[#004494]">{numberToIndianWords(net)}</strong>
           </div>
