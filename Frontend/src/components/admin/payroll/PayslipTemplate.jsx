@@ -8,13 +8,7 @@ import {
   numberToIndianWords,
 } from "./payslipDownload";
 
-const computeSharePct = (amount, gross) => {
-  const g = Number(gross) || 0;
-  if (g <= 0) return "0.0%";
-  return `${(((Number(amount) || 0) / g) * 100).toFixed(1)}%`;
-};
-
-const LedgerCard = ({ title, variant, rows = [], totalLabel, totalAmount, grossBase }) => {
+const LedgerCard = ({ title, variant, rows = [], totalLabel, totalAmount }) => {
   const isEarnings = variant === "earnings";
   const headerClass = isEarnings
     ? "bg-emerald-50/90 text-emerald-800 border-b border-slate-200"
@@ -23,11 +17,10 @@ const LedgerCard = ({ title, variant, rows = [], totalLabel, totalAmount, grossB
   return (
     <div className="border border-slate-300 rounded-xl overflow-hidden bg-white/80 flex flex-col">
       <div
-        className={`px-4 py-3 text-[11px] font-extrabold uppercase tracking-wider grid grid-cols-[1fr_56px_90px] items-center ${headerClass}`}
+        className={`px-4 py-3 text-[11px] font-extrabold uppercase tracking-wider flex items-center justify-between ${headerClass}`}
       >
         <span>{title}</span>
-        <span className="text-right">Share</span>
-        <span className="text-right">Amount (₹)</span>
+        <span>Amount (₹)</span>
       </div>
 
       <div className="flex-1 divide-y divide-slate-100">
@@ -35,13 +28,10 @@ const LedgerCard = ({ title, variant, rows = [], totalLabel, totalAmount, grossB
           rows.map((row, index) => (
             <div
               key={`${row.label}-${index}`}
-              className="grid grid-cols-[1fr_56px_90px] items-center px-4 py-3 text-xs"
+              className="flex items-center justify-between px-4 py-3 text-xs"
             >
               <span className="text-slate-700 font-medium truncate pr-2">{row.label}</span>
-              <span className="text-right text-[11px] font-semibold text-slate-500 tabular-nums">
-                {computeSharePct(row.amount, grossBase)}
-              </span>
-              <span className="text-right font-bold text-slate-900 tabular-nums">
+              <span className="font-bold text-slate-900 tabular-nums shrink-0">
                 {formatINR(row.amount)}
               </span>
             </div>
@@ -246,7 +236,6 @@ export const PayslipTemplate = ({
             rows={earnings}
             totalLabel="Gross Earnings"
             totalAmount={gross}
-            grossBase={gross}
           />
           <LedgerCard
             title="Deductions"
@@ -254,7 +243,6 @@ export const PayslipTemplate = ({
             rows={deductions}
             totalLabel="Total Deductions"
             totalAmount={totalDeductions}
-            grossBase={gross}
           />
         </div>
 
