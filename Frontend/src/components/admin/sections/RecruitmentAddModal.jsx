@@ -4,12 +4,11 @@ import { Dropdown } from "primereact/dropdown";
 import { X, User, Briefcase, Award, FileText, Check } from "lucide-react";
 
 const POSITION_OPTIONS = [
-  "Telecaller",
-  "HR Recruiter",
-  "Student Success Manager",
-  "Graphic Designer",
-  "Sales Team Leader",
-  "Digital Marketing Executive",
+  "Full Stack Developer",
+  "Data Analyst",
+  "AI Developer",
+  "Software Developer",
+  "Software Engineer",
   "Other",
 ].map((option) => ({
   label: option === "Other" ? "Other (specify)" : option,
