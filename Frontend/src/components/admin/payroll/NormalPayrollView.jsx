@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { Download, Wallet, FileText, RefreshCw, ShieldCheck } from "lucide-react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { Download, Wallet, FileText, RefreshCw, Eye } from "lucide-react";
 import axios from "../../../axiosConfig";
+import supabase from "../../../supabaseClient";
 import { PayslipTemplate } from "./PayslipTemplate";
+import PayslipPreviewModal from "./PayslipPreviewModal";
 import { printComponent } from "../../../utils/print";
 import {
   formatINR,
@@ -13,29 +15,78 @@ const NormalPayrollView = () => {
   const [payslips, setPayslips] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [previewPayslipId, setPreviewPayslipId] = useState(null);
 
-  const fetchMyPayslips = async () => {
-    setLoading(true);
+  const fetchRef = useRef(null);
+
+  const fetchMyPayslips = async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError("");
     try {
       const res = await axios.get("/payroll/payslips/my");
       setPayslips(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error("Error fetching my payslips:", err);
-      setError(err.response?.data?.message || "Failed to load your payslips.");
+      if (!silent) {
+        setError(err.response?.data?.message || "Failed to load your payslips.");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
+  fetchRef.current = fetchMyPayslips;
+
   useEffect(() => {
     fetchMyPayslips();
+
+    const channel = supabase.channel("payroll-realtime", {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on("broadcast", { event: "PAYSLIP_PERMISSION_CHANGED" }, () => {
+        fetchRef.current?.({ silent: true });
+      })
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "payroll_members",
+        },
+        () => {
+          fetchRef.current?.({ silent: true });
+        }
+      )
+      .subscribe();
+
+    const handleFocus = () => fetchRef.current?.({ silent: true });
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        fetchRef.current?.({ silent: true });
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      supabase.removeChannel(channel);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, []);
 
   const latestNet = useMemo(
     () => (payslips[0] ? Number(payslips[0].summary?.net) || 0 : 0),
     [payslips]
   );
+
+  const previewPayslip = useMemo(() => {
+    if (!previewPayslipId) return null;
+    return payslips.find((p) => (p._id || p.id) === previewPayslipId) || null;
+  }, [payslips, previewPayslipId]);
 
   const handleDownload = (payslip) => {
     printComponent(<PayslipTemplate {...buildPayslipTemplateData(payslip)} />);
@@ -76,7 +127,7 @@ const NormalPayrollView = () => {
           <span>{error}</span>
           <button
             type="button"
-            onClick={fetchMyPayslips}
+            onClick={() => fetchMyPayslips()}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" /> Retry
@@ -106,7 +157,7 @@ const NormalPayrollView = () => {
                   <th className="py-3.5 px-4">Pay Period</th>
                   <th className="py-3.5 px-4">Gross / Deductions</th>
                   <th className="py-3.5 px-4">Net Salary</th>
-                  <th className="py-3.5 px-4">Status</th>
+                  <th className="py-3.5 px-4">Permissions</th>
                   <th className="py-3.5 px-5 text-center">Actions</th>
                 </tr>
               </thead>
@@ -119,9 +170,10 @@ const NormalPayrollView = () => {
                   const gross = Number(payslip.summary?.gross) || 0;
                   const deductions = Number(payslip.summary?.totalDeductions) || 0;
                   const net = Number(payslip.summary?.net) || 0;
+                  const slipId = payslip._id || payslip.id;
 
                   return (
-                    <tr key={payslip._id || payslip.id || idx} className="hover:bg-slate-50/80">
+                    <tr key={slipId || idx} className="hover:bg-slate-50/80">
                       <td className="py-3.5 px-5 font-bold text-slate-900">{empName}</td>
                       <td className="py-3.5 px-4">
                         <span className="inline-flex px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200/80">
@@ -137,9 +189,14 @@ const NormalPayrollView = () => {
                         {formatINR(net)}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <ShieldCheck className="w-3 h-3" /> Assigned
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPayslipId(slipId)}
+                          title="Click to view payslip"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 hover:border-emerald-300 transition-all cursor-pointer"
+                        >
+                          <Eye className="w-3 h-3" /> Visible
+                        </button>
                       </td>
                       <td className="py-3.5 px-5 text-center">
                         <button
@@ -167,6 +224,13 @@ const NormalPayrollView = () => {
           </div>
         )}
       </div>
+
+      <PayslipPreviewModal
+        isOpen={Boolean(previewPayslip)}
+        onClose={() => setPreviewPayslipId(null)}
+        payslip={previewPayslip}
+        onDownload={handleDownload}
+      />
     </div>
   );
 };

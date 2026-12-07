@@ -26,14 +26,87 @@ export const formatMonthLabel = (monthStr) => {
   });
 };
 
+export const formatFullMonthLabel = (monthStr) => {
+  if (!monthStr || !/^\d{4}-\d{2}$/.test(String(monthStr))) return monthStr || "N/A";
+  const [year, month] = String(monthStr).split("-").map(Number);
+  const d = new Date(Date.UTC(year, month - 1, 1));
+  return d.toLocaleDateString("en-IN", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+};
+
+const ONES = [
+  "",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+  "Nine",
+  "Ten",
+  "Eleven",
+  "Twelve",
+  "Thirteen",
+  "Fourteen",
+  "Fifteen",
+  "Sixteen",
+  "Seventeen",
+  "Eighteen",
+  "Nineteen",
+];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+const twoDigitsToWords = (n) => {
+  if (n < 20) return ONES[n];
+  const ten = Math.floor(n / 10);
+  const unit = n % 10;
+  return unit ? `${TENS[ten]}-${ONES[unit]}` : TENS[ten];
+};
+
+const threeDigitsToWords = (n) => {
+  const hundred = Math.floor(n / 100);
+  const rem = n % 100;
+  const parts = [];
+  if (hundred > 0) parts.push(`${ONES[hundred]} Hundred`);
+  if (rem > 0) parts.push(twoDigitsToWords(rem));
+  return parts.join(" ");
+};
+
+export const numberToIndianWords = (amount) => {
+  const clean = Math.max(0, Math.round(Number(amount) || 0));
+  if (clean === 0) return "Indian Rupees Zero Only";
+
+  const crore = Math.floor(clean / 10000000);
+  const lakh = Math.floor((clean % 10000000) / 100000);
+  const thousand = Math.floor((clean % 100000) / 1000);
+  const rest = clean % 1000;
+
+  const parts = [];
+  if (crore > 0) parts.push(`${twoDigitsToWords(crore)} Crore`);
+  if (lakh > 0) parts.push(`${twoDigitsToWords(lakh)} Lakh`);
+  if (thousand > 0) parts.push(`${twoDigitsToWords(thousand)} Thousand`);
+  if (rest > 0) parts.push(threeDigitsToWords(rest));
+
+  return `Indian Rupees ${parts.join(" ")} Only`;
+};
+
+export const UDYVEXA_COMPANY_DETAILS = {
+  name: "UDYVEXA Software & Digital Technologies Pvt. Ltd.",
+  cin: "CIN: U62011TS2026PTC225950",
+  address1: "#156, 5th Floor, Western Aqua,",
+  address2: "Hi - Tech City, Kondapur, Hyderabad,",
+  address3: "Telangana - 500084.",
+};
+
 export const buildPayslipTemplateData = (payslip) => {
   const member = payslip?.payrollMemberId || {};
   return {
-    company: {
-      name: "UDYVEXA",
-      address1: "HITECH CITY, Kondapur",
-      address2: "Hyderabad, India",
-    },
+    company: { ...UDYVEXA_COMPANY_DETAILS },
     month: payslip?.month,
     employee: {
       name: member?.adminId?.name || member?.name || "Employee",

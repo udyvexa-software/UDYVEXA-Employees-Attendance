@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Download,
@@ -19,7 +19,9 @@ import {
   X,
 } from "lucide-react";
 import axios from "../../../axiosConfig";
+import supabase from "../../../supabaseClient";
 import GeneratePayslipModal from "./GeneratePayslipModal";
+import PayslipPreviewModal from "./PayslipPreviewModal";
 import { PayslipTemplate } from "./PayslipTemplate";
 import { printComponent } from "../../../utils/print";
 import { getCache, setCache, invalidateCache } from "../../../utils/apiCache";
@@ -59,7 +61,11 @@ const PayslipsTab = () => {
   const [monthFilter, setMonthFilter] = useState("all");
   const [permissionFilter, setPermissionFilter] = useState("all");
   const [updatingKey, setUpdatingKey] = useState(null);
+  const [previewTarget, setPreviewTarget] = useState(null);
   const [toast, setToast] = useState(null);
+
+  const channelRef = useRef(null);
+  const fetchPayslipsRef = useRef(null);
 
   const showToast = (message, type = "success") => {
     setToast({ message, type });
@@ -86,14 +92,63 @@ const PayslipsTab = () => {
     }
   };
 
+  fetchPayslipsRef.current = fetchPayslips;
+
   useEffect(() => {
     fetchPayslips();
   }, []);
 
+  useEffect(() => {
+    const channel = supabase.channel("payroll-realtime", {
+      config: { broadcast: { self: false } },
+    });
+    channelRef.current = channel;
+
+    channel
+      .on("broadcast", { event: "PAYSLIP_PERMISSION_CHANGED" }, () => {
+        invalidateCache(cacheKey);
+        fetchPayslipsRef.current?.();
+      })
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "payroll_members",
+        },
+        () => {
+          invalidateCache(cacheKey);
+          fetchPayslipsRef.current?.();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      channelRef.current = null;
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  const broadcastPayrollChange = (payload = {}) => {
+    channelRef.current?.send({
+      type: "broadcast",
+      event: "PAYSLIP_PERMISSION_CHANGED",
+      payload,
+    });
+  };
+
   const handlePayslipGenerated = () => {
     invalidateCache(cacheKey);
+    broadcastPayrollChange({ action: "generated" });
     showToast("Payslip generated. Assign it under Permissions to release to employee.", "success");
     fetchPayslips();
+  };
+
+  const handleOpenPreview = (payslip) => {
+    const memberId = payslip.payrollMemberId?._id || payslip.payrollMemberId?.id;
+    const payslipId = payslip._id || payslip.id;
+    if (!memberId || !payslipId) return;
+    setPreviewTarget({ memberId, payslipId });
   };
 
   const handleDownload = (payslip) => {
@@ -134,6 +189,8 @@ const PayslipsTab = () => {
         return nextList;
       });
 
+      broadcastPayrollChange({ memberId, payslipId, isAssigned: nextAssigned });
+
       const empName =
         payslip.payrollMemberId?.adminId?.name ||
         payslip.payrollMemberId?.name ||
@@ -160,6 +217,22 @@ const PayslipsTab = () => {
       setUpdatingKey(null);
     }
   };
+
+  const previewPayslip = useMemo(() => {
+    if (!previewTarget) return null;
+    return (
+      payslips.find((item) => {
+        const mId = item.payrollMemberId?._id || item.payrollMemberId?.id;
+        const pId = item._id || item.id;
+        return mId === previewTarget.memberId && pId === previewTarget.payslipId;
+      }) || null
+    );
+  }, [payslips, previewTarget]);
+
+  const previewUpdating = useMemo(() => {
+    if (!previewTarget) return false;
+    return updatingKey === `${previewTarget.memberId}:${previewTarget.payslipId}`;
+  }, [previewTarget, updatingKey]);
 
   const uniqueMonths = useMemo(() => {
     const set = new Set(payslips.map((p) => p.month).filter(Boolean));
@@ -476,11 +549,18 @@ const PayslipsTab = () => {
                       {/* PERMISSIONS */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPreview(payslip)}
+                            title={
                               isAssigned
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : "bg-slate-100 text-slate-500 border-slate-200"
+                                ? "Click to view live payslip"
+                                : "Click to preview draft payslip"
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                              isAssigned
+                                ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200 hover:border-emerald-300"
+                                : "bg-slate-100 hover:bg-slate-200/80 text-slate-600 border-slate-200"
                             }`}
                           >
                             {isAssigned ? (
@@ -492,7 +572,7 @@ const PayslipsTab = () => {
                                 <EyeOff className="w-3 h-3" /> Disabled
                               </>
                             )}
-                          </span>
+                          </button>
 
                           {isAssigned ? (
                             <button
@@ -612,11 +692,18 @@ const PayslipsTab = () => {
                   </div>
 
                   <div className="pt-2.5 border-t border-slate-200/70 flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPreview(payslip)}
+                      title={
                         isAssigned
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                          : "bg-slate-100 text-slate-500 border-slate-200"
+                          ? "Click to view live payslip"
+                          : "Click to preview draft payslip"
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                        isAssigned
+                          ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                          : "bg-slate-100 hover:bg-slate-200/80 text-slate-600 border-slate-200"
                       }`}
                     >
                       {isAssigned ? (
@@ -628,7 +715,7 @@ const PayslipsTab = () => {
                           <EyeOff className="w-3 h-3" /> Disabled
                         </>
                       )}
-                    </span>
+                    </button>
 
                     {isAssigned ? (
                       <button
@@ -677,6 +764,16 @@ const PayslipsTab = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         onPayslipGenerated={handlePayslipGenerated}
+      />
+
+      <PayslipPreviewModal
+        isOpen={Boolean(previewPayslip)}
+        onClose={() => setPreviewTarget(null)}
+        payslip={previewPayslip}
+        onDownload={handleDownload}
+        canManagePermission
+        onTogglePermission={handleTogglePermission}
+        isUpdatingPermission={previewUpdating}
       />
     </div>
   );
