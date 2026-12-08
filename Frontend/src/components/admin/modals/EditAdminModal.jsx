@@ -35,6 +35,8 @@ const EditAdminModal = ({
     return {
       name: admin.name || "",
       role: admin.role || "",
+      employeeId: admin.employeeId || "",
+      doj: admin.doj || "",
       permissions: completePermissions,
     };
   });
@@ -64,6 +66,8 @@ const EditAdminModal = ({
         {
           name: form.name.trim(),
           role: form.role,
+          employeeId: form.employeeId.trim().toUpperCase(),
+          doj: form.doj,
           permissions: form.permissions,
         },
         token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
@@ -151,6 +155,35 @@ const EditAdminModal = ({
                   className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all placeholder:text-slate-400"
                 />
               )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Employee ID
+                </label>
+                <input
+                  type="text"
+                  value={form.employeeId}
+                  onChange={(e) =>
+                    setForm({ ...form, employeeId: e.target.value.toUpperCase() })
+                  }
+                  placeholder="e.g. UV-260021"
+                  className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all placeholder:text-slate-400 uppercase"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Date of Joining
+                </label>
+                <input
+                  type="date"
+                  value={form.doj}
+                  onChange={(e) => setForm({ ...form, doj: e.target.value })}
+                  className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                />
+              </div>
             </div>
 
             <div>

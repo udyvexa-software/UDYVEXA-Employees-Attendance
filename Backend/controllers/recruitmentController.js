@@ -1,6 +1,11 @@
 // controllers/recruitmentController.js
 import { supabase } from "../config/supabaseClient.js";
 import { generateExcel } from "../utils/excelExportHelper.js";
+import {
+  normalizeDoj,
+  isMissingEmployeeColumnError,
+} from "../utils/adminProfileFields.js";
+import { emitRecruitmentRealtimeEvent } from "../services/realtimeService.js";
 
 const CHUNK_SIZE = 768 * 1024; // 768KB
 
@@ -24,7 +29,7 @@ const formatRecruitmentRecord = (rec) => {
   const experience = details.experience || "Fresher";
   const availability = details.availability || "Immediate";
   const gender = details.gender || "Other";
-  const dob = details.dob || rec.created_at || new Date().toISOString();
+  const doj = normalizeDoj(rec.doj ?? details.doj ?? "");
   const resumeName = details.resumeName || "resume.pdf";
   const resumeData = details.resumeData || "";
 
@@ -42,7 +47,7 @@ const formatRecruitmentRecord = (rec) => {
     experience,
     availability,
     gender,
-    dob,
+    doj,
     resumeName,
     resumeData,
     createdAt: rec.created_at || rec.createdAt,
@@ -98,7 +103,6 @@ export const createRecruitment = async (req, res) => {
   try {
     const {
       fullName,
-      dob,
       gender,
       mobile,
       email,
@@ -107,6 +111,7 @@ export const createRecruitment = async (req, res) => {
       department,
       availability,
       experience,
+      doj,
       resumeName,
       resumeData,
     } = req.body || {};
@@ -131,15 +136,17 @@ export const createRecruitment = async (req, res) => {
       return res.status(413).json({ message: "Resume file exceeds maximum allowed size (5 MB)" });
     }
 
+    const cleanDoj = normalizeDoj(doj);
+
     const applicantDetails = {
       fullName: candidateName,
-      dob: dob || "",
       gender: gender || "",
       mobile: cleanMobile,
       email: cleanEmail,
       position: candidatePosition,
       availability: availability || "",
       experience: experience || "",
+      doj: cleanDoj,
       resumeName: String(resumeName || "resume.pdf").slice(0, 180),
       resumeData: rawResume,
     };
@@ -151,11 +158,21 @@ export const createRecruitment = async (req, res) => {
       status: "Pending",
     };
 
-    const { data: created, error } = await supabase
+    let insertResult = await supabase
       .from("recruitments")
-      .insert([payload])
+      .insert([{ ...payload, doj: cleanDoj }])
       .select()
       .single();
+
+    if (isMissingEmployeeColumnError(insertResult.error)) {
+      insertResult = await supabase
+        .from("recruitments")
+        .insert([payload])
+        .select()
+        .single();
+    }
+
+    const { data: created, error } = insertResult;
 
     if (error) {
       console.error("Create recruitment error:", error.message);
@@ -163,6 +180,11 @@ export const createRecruitment = async (req, res) => {
     }
 
     const formatted = formatRecruitmentRecord(created);
+    emitRecruitmentRealtimeEvent({
+      type: "RECRUITMENT_CREATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime recruitment create emit failed:", e));
+
     res.status(201).json({
       message: "Recruitment created successfully",
       recruitment: formatted,
@@ -195,6 +217,11 @@ export const updateRecruitmentStatus = async (req, res) => {
     }
 
     const formatted = formatRecruitmentRecord(record);
+    emitRecruitmentRealtimeEvent({
+      type: "RECRUITMENT_UPDATED",
+      record: formatted,
+    }).catch((e) => console.error("Realtime recruitment update emit failed:", e));
+
     res.json({ message: `Status updated to ${status}`, record: formatted });
   } catch (err) {
     res.status(500).json({ message: "Failed to update status", error: err.message });
@@ -209,6 +236,11 @@ export const deleteRecruitment = async (req, res) => {
     if (error) {
       return res.status(500).json({ message: "Delete failed", error: error.message });
     }
+    emitRecruitmentRealtimeEvent({
+      type: "RECRUITMENT_DELETED",
+      id,
+    }).catch((e) => console.error("Realtime recruitment delete emit failed:", e));
+
     res.json({ message: "Recruitment deleted" });
   } catch (err) {
     res.status(500).json({ message: "Delete failed", error: err.message });
@@ -237,7 +269,7 @@ export const exportRecruitmentsToExcel = async (req, res) => {
       Experience: rec.experience,
       Availability: rec.availability,
       Gender: rec.gender,
-      "DOB": rec.dob,
+      "Date of Joining": rec.doj || "",
       status: rec.status,
       "Applied At": rec.createdAt,
     }));
@@ -251,7 +283,7 @@ export const exportRecruitmentsToExcel = async (req, res) => {
       "Experience",
       "Availability",
       "Gender",
-      "DOB",
+      "Date of Joining",
       "status",
       "Applied At",
     ];

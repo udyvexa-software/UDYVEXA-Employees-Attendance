@@ -46,10 +46,10 @@ const RecruitmentCard = ({ applicant, onUpdateStatus, onViewResume, index }) => 
   const currentStatus = applicant.status || "Pending";
   const statusMeta = statusConfig[currentStatus] || statusConfig.Pending;
   const StatusIcon = statusMeta.icon;
-  const formattedDob = (() => {
-    if (!applicant.dob) return "—";
-    const d = new Date(applicant.dob);
-    return isNaN(d.getTime()) ? "—" : d.toLocaleDateString("en-IN");
+  const formattedDoj = (() => {
+    if (!applicant.doj) return "—";
+    const d = new Date(applicant.doj);
+    return isNaN(d.getTime()) ? applicant.doj : d.toLocaleDateString("en-IN");
   })();
 
   return (
@@ -121,10 +121,10 @@ const RecruitmentCard = ({ applicant, onUpdateStatus, onViewResume, index }) => 
           </div>
           <div
             className="flex items-center gap-2"
-            title="Date of Birth"
+            title="Date of Joining"
           >
             <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="font-medium text-slate-700">{formattedDob}</span>
+            <span className="font-medium text-slate-700">{formattedDoj}</span>
           </div>
         </div>
       </div>

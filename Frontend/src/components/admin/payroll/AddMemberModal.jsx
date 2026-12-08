@@ -205,7 +205,8 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
     return admins.filter(
       (a) =>
         (a.name || "").toLowerCase().includes(q) ||
-        (a.email || "").toLowerCase().includes(q)
+        (a.email || "").toLowerCase().includes(q) ||
+        (a.employeeId || "").toLowerCase().includes(q)
     );
   }, [admins, staffQuery]);
 
@@ -482,6 +483,9 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                                 {selectedAdminData.name}
                               </p>
                               <p className="text-xs text-slate-500 truncate">
+                                {selectedAdminData.employeeId
+                                  ? `${selectedAdminData.employeeId} · `
+                                  : ""}
                                 {selectedAdminData.email}
                               </p>
                             </div>
@@ -491,6 +495,11 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                             onClick={() => {
                               setSelectedAdmin("");
                               setStaffQuery("");
+                              setFormData((prev) => ({
+                                ...prev,
+                                employeeCode: "",
+                                doj: "",
+                              }));
                               setDropdownOpen(true);
                             }}
                             className="px-3 py-1.5 text-xs font-semibold text-[#005bb5] bg-white border border-sky-200 rounded-lg hover:bg-sky-50 transition-colors shrink-0 cursor-pointer"
@@ -544,7 +553,26 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                                     key={admin._id}
                                     type="button"
                                     onClick={() => {
+                                      const rawDoj = String(admin.doj || "").trim();
+                                      let normalizedDoj = "";
+                                      if (rawDoj) {
+                                        if (/^\d{4}-\d{2}-\d{2}$/.test(rawDoj)) {
+                                          normalizedDoj = rawDoj;
+                                        } else {
+                                          const d = new Date(rawDoj);
+                                          if (!isNaN(d.getTime())) {
+                                            normalizedDoj = d.toISOString().split("T")[0];
+                                          }
+                                        }
+                                      }
                                       setSelectedAdmin(admin._id);
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        employeeCode: String(admin.employeeId || "")
+                                          .trim()
+                                          .toUpperCase(),
+                                        doj: normalizedDoj,
+                                      }));
                                       setDropdownOpen(false);
                                       setSubmitError("");
                                     }}
@@ -559,6 +587,7 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                                           {admin.name}
                                         </p>
                                         <p className="text-xs text-slate-500 truncate">
+                                          {admin.employeeId ? `${admin.employeeId} · ` : ""}
                                           {admin.email}
                                         </p>
                                       </div>

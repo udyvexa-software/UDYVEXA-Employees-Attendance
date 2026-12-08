@@ -1,4 +1,8 @@
 import { supabase } from "../config/supabaseClient.js";
+import {
+  extractAdminProfileFields,
+  isMissingEmployeeColumnError,
+} from "../utils/adminProfileFields.js";
 
 const formatPayrollMember = (pm) => {
   if (!pm) return null;
@@ -44,16 +48,36 @@ const formatPayrollMember = (pm) => {
 
 export const getAdminsNotInPayroll = async (req, res) => {
   try {
-    const { data: allAdmins } = await supabase.from("admins").select("id, name, email");
+    let { data: allAdmins, error: adminErr } = await supabase
+      .from("admins")
+      .select("id, name, email, employee_id, doj, permissions");
+
+    if (isMissingEmployeeColumnError(adminErr)) {
+      const fallback = await supabase
+        .from("admins")
+        .select("id, name, email, permissions");
+      allAdmins = fallback.data;
+      adminErr = fallback.error;
+    }
+
+    if (adminErr) throw adminErr;
+
     const { data: payrollMembers } = await supabase.from("payroll_members").select("admin_id");
 
     const inPayrollSet = new Set((payrollMembers || []).map((pm) => pm.admin_id));
-    const notInPayroll = (allAdmins || []).filter((a) => !inPayrollSet.has(a.id)).map((a) => ({
-      _id: a.id,
-      id: a.id,
-      name: a.name,
-      email: a.email,
-    }));
+    const notInPayroll = (allAdmins || [])
+      .filter((a) => !inPayrollSet.has(a.id))
+      .map((a) => {
+        const { employeeId, doj } = extractAdminProfileFields(a);
+        return {
+          _id: a.id,
+          id: a.id,
+          name: a.name,
+          email: a.email,
+          employeeId,
+          doj,
+        };
+      });
 
     res.json(notInPayroll);
   } catch (error) {

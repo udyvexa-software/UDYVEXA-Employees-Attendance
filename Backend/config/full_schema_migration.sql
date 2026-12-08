@@ -29,12 +29,15 @@ CREATE TABLE IF NOT EXISTS public.admins (
     department TEXT DEFAULT '',
     designation TEXT DEFAULT '',
     phone TEXT DEFAULT '',
+    employee_id TEXT DEFAULT '',
+    doj TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_admins_email ON public.admins(email);
 CREATE INDEX IF NOT EXISTS idx_admins_role ON public.admins(role);
+CREATE INDEX IF NOT EXISTS idx_admins_employee_id ON public.admins(employee_id);
 
 -- ---------------------------------------------------------
 -- 2. ROLES TABLE (Hierarchy & Management)
@@ -193,6 +196,7 @@ CREATE TABLE IF NOT EXISTS public.recruitments (
     department TEXT DEFAULT '',
     positions INT DEFAULT 1,
     status TEXT DEFAULT 'Open',
+    doj TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );

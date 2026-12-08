@@ -31,7 +31,6 @@ const GENDER_OPTIONS = ["Male", "Female", "Other"].map((option) => ({
 const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
   const [formData, setFormData] = useState({
     fullName: "",
-    dob: "",
     gender: "",
     mobile: "",
     email: "",
@@ -39,6 +38,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
     positionOther: "",
     availability: "",
     experience: "",
+    doj: "",
   });
   const [resumeFile, setResumeFile] = useState(null);
   const [resumeData, setResumeData] = useState("");
@@ -82,7 +82,6 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
 
   const validate = () => {
     if (!formData.fullName.trim()) return "Full Name is required";
-    if (!formData.dob) return "Date of Birth is required";
     if (!formData.gender) return "Gender is required";
     if (!formData.mobile.trim()) return "Mobile Number is required";
     if (!formData.email.trim()) return "Email ID is required";
@@ -102,23 +101,22 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
     setError("");
     setSubmitting(true);
     try {
-      await axios.post("/recruitments", {
+      const res = await axios.post("/recruitments", {
         fullName: formData.fullName.trim(),
-        dob: formData.dob,
         gender: formData.gender,
         mobile: formData.mobile.trim(),
         email: formData.email.trim(),
         position: positionValue,
         availability: formData.availability,
         experience: formData.experience,
+        doj: formData.doj,
         resumeName: resumeFile?.name || "resume.pdf",
         resumeData: resumeData,
       });
-      if (onCreated) onCreated();
+      if (onCreated) onCreated(res.data?.recruitment);
       onClose();
       setFormData({
         fullName: "",
-        dob: "",
         gender: "",
         mobile: "",
         email: "",
@@ -126,6 +124,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
         positionOther: "",
         availability: "",
         experience: "",
+        doj: "",
       });
       setResumeFile(null);
       setResumeData("");
@@ -180,33 +179,20 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                     className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all placeholder:text-slate-400"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Date of Birth <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="date"
-                      value={formData.dob}
-                      onChange={handleChange("dob")}
-                      className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">
-                      Gender <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      value={formData.gender}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, gender: e.target.value }))}
-                      className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
-                    >
-                      <option key="default" value="">Select</option>
-                      {GENDER_OPTIONS.map((g) => (
-                        <option key={g.value} value={g.value}>{g.label}</option>
-                      ))}
-                    </select>
-                  </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Gender <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={formData.gender}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, gender: e.target.value }))}
+                    className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                  >
+                    <option key="default" value="">Select</option>
+                    {GENDER_OPTIONS.map((g) => (
+                      <option key={g.value} value={g.value}>{g.label}</option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
@@ -297,6 +283,18 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                       ))}
                     </select>
                   </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Date of Joining
+                  </label>
+                  <input
+                    type="date"
+                    value={formData.doj}
+                    onChange={handleChange("doj")}
+                    className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                  />
                 </div>
 
                 <div>

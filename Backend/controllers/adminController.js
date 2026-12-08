@@ -1,6 +1,13 @@
 import bcrypt from "bcrypt";
 import { supabase } from "../config/supabaseClient.js";
 import { emitSecurityRealtimeEvent } from "../services/realtimeService.js";
+import {
+  normalizeEmployeeId,
+  normalizeDoj,
+  stripProfileMeta,
+  extractAdminProfileFields,
+  isMissingEmployeeColumnError,
+} from "../utils/adminProfileFields.js";
 
 const SUPREME_DEFAULT_PERMISSIONS = {
   attendance: true,
@@ -15,20 +22,60 @@ const SUPREME_DEFAULT_PERMISSIONS = {
 
 const formatAdminRecord = (admin) => {
   if (!admin) return null;
+  const { employeeId, doj, cleanPermissions } = extractAdminProfileFields(admin);
   return {
     _id: admin.id,
     id: admin.id,
     name: admin.name,
     email: admin.email,
     role: admin.role || "Admin",
+    employeeId,
+    doj,
     profilePicture: admin.profile_picture || admin.profilePicture || "",
-    permissions: admin.permissions || {},
+    permissions: cleanPermissions,
     status: admin.status || "active",
     department: admin.department || "",
     designation: admin.designation || "",
     phone: admin.phone || "",
     createdAt: admin.created_at || admin.createdAt,
   };
+};
+
+const insertAdminWithProfileFallback = async (baseRow, employeeId, doj) => {
+  const cleanEmpId = normalizeEmployeeId(employeeId);
+  const cleanDoj = normalizeDoj(doj);
+  const cleanPerms = stripProfileMeta(baseRow.permissions);
+
+  const primaryAttempt = await supabase
+    .from("admins")
+    .insert([
+      {
+        ...baseRow,
+        permissions: cleanPerms,
+        employee_id: cleanEmpId,
+        doj: cleanDoj,
+      },
+    ])
+    .select()
+    .single();
+
+  if (!isMissingEmployeeColumnError(primaryAttempt.error)) {
+    return primaryAttempt;
+  }
+
+  return supabase
+    .from("admins")
+    .insert([
+      {
+        ...baseRow,
+        permissions: {
+          ...cleanPerms,
+          __profile: { employeeId: cleanEmpId, doj: cleanDoj },
+        },
+      },
+    ])
+    .select()
+    .single();
 };
 
 // ➕ Create Admin
@@ -38,7 +85,7 @@ export const createAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can create admins" });
     }
 
-    const { name, email, password, role, permissions } = req.body || {};
+    const { name, email, password, role, permissions, employeeId, doj } = req.body || {};
     const trimmedName = typeof name === "string" ? name.trim() : "";
     const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
 
@@ -56,19 +103,17 @@ export const createAdmin = async (req, res) => {
       return res.status(400).json({ message: "Admin already exists" });
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const { data: created, error } = await supabase
-      .from("admins")
-      .insert([
-        {
-          name: trimmedName,
-          email: trimmedEmail,
-          password_hash: passwordHash,
-          role: role || "Admin",
-          permissions: permissions || {},
-        },
-      ])
-      .select()
-      .single();
+    const { data: created, error } = await insertAdminWithProfileFallback(
+      {
+        name: trimmedName,
+        email: trimmedEmail,
+        password_hash: passwordHash,
+        role: role || "Admin",
+        permissions: permissions || {},
+      },
+      employeeId,
+      doj
+    );
 
     if (error) {
       return res.status(500).json({ message: "Error creating admin", error: error.message });
@@ -95,7 +140,7 @@ export const createSupremeAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can create supreme admins" });
     }
 
-    const { name, email, password, permissions } = req.body || {};
+    const { name, email, password, permissions, employeeId, doj } = req.body || {};
     const trimmedName = typeof name === "string" ? name.trim() : "";
     const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
 
@@ -113,19 +158,17 @@ export const createSupremeAdmin = async (req, res) => {
       return res.status(400).json({ message: "Supreme Admin already exists" });
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const { data: created, error } = await supabase
-      .from("admins")
-      .insert([
-        {
-          name: trimmedName,
-          email: trimmedEmail,
-          password_hash: passwordHash,
-          role: "Supreme",
-          permissions: permissions || SUPREME_DEFAULT_PERMISSIONS,
-        },
-      ])
-      .select()
-      .single();
+    const { data: created, error } = await insertAdminWithProfileFallback(
+      {
+        name: trimmedName,
+        email: trimmedEmail,
+        password_hash: passwordHash,
+        role: "Supreme",
+        permissions: permissions || SUPREME_DEFAULT_PERMISSIONS,
+      },
+      employeeId,
+      doj
+    );
 
     if (error) {
       return res.status(500).json({ message: "Error creating supreme admin", error: error.message });
@@ -298,11 +341,47 @@ export const updateAdminPermissions = async (req, res) => {
       updateData.email = trimmedEmail;
     }
     if (body.role !== undefined) updateData.role = body.role || "Admin";
-    if (body.permissions !== undefined) updateData.permissions = body.permissions;
     if (body.department !== undefined) updateData.department = body.department;
     if (body.designation !== undefined) updateData.designation = body.designation;
     if (body.phone !== undefined) updateData.phone = body.phone;
     if (body.status !== undefined) updateData.status = body.status;
+
+    const hasProfileFieldUpdate =
+      body.employeeId !== undefined || body.doj !== undefined || body.permissions !== undefined;
+
+    let existingProfile = null;
+    if (hasProfileFieldUpdate) {
+      const { data: currentRow } = await supabase
+        .from("admins")
+        .select("permissions")
+        .eq("id", id)
+        .maybeSingle();
+      existingProfile = extractAdminProfileFields(currentRow || {});
+    }
+
+    if (body.permissions !== undefined) {
+      const cleaned = stripProfileMeta(body.permissions);
+      if (existingProfile && (existingProfile.employeeId || existingProfile.doj)) {
+        cleaned.__profile = {
+          employeeId:
+            body.employeeId !== undefined
+              ? normalizeEmployeeId(body.employeeId)
+              : existingProfile.employeeId,
+          doj:
+            body.doj !== undefined
+              ? normalizeDoj(body.doj)
+              : existingProfile.doj,
+        };
+      }
+      updateData.permissions = cleaned;
+    }
+
+    if (body.employeeId !== undefined) {
+      updateData.employee_id = normalizeEmployeeId(body.employeeId);
+    }
+    if (body.doj !== undefined) {
+      updateData.doj = normalizeDoj(body.doj);
+    }
 
     if (body.password) {
       updateData.password_hash = await bcrypt.hash(body.password, 10);
@@ -312,12 +391,46 @@ export const updateAdminPermissions = async (req, res) => {
       updateData.profile_picture = body.profilePicture;
     }
 
-    const { data: updated, error } = await supabase
+    let { data: updated, error } = await supabase
       .from("admins")
       .update(updateData)
       .eq("id", id)
       .select()
       .maybeSingle();
+
+    if (isMissingEmployeeColumnError(error)) {
+      const fallbackData = { ...updateData };
+      delete fallbackData.employee_id;
+      delete fallbackData.doj;
+
+      const basePerms = stripProfileMeta(
+        body.permissions !== undefined
+          ? body.permissions
+          : existingProfile?.cleanPermissions || {}
+      );
+      fallbackData.permissions = {
+        ...basePerms,
+        __profile: {
+          employeeId:
+            body.employeeId !== undefined
+              ? normalizeEmployeeId(body.employeeId)
+              : existingProfile?.employeeId || "",
+          doj:
+            body.doj !== undefined
+              ? normalizeDoj(body.doj)
+              : existingProfile?.doj || "",
+        },
+      };
+
+      const retry = await supabase
+        .from("admins")
+        .update(fallbackData)
+        .eq("id", id)
+        .select()
+        .maybeSingle();
+      updated = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       return res.status(500).json({ message: error.message || "Update failed" });

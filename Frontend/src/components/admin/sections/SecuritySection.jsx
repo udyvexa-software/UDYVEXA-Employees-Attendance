@@ -114,6 +114,8 @@ const SecuritySection = ({ role, token, admin }) => {
     role: "",
     email: "",
     password: "",
+    employeeId: "",
+    doj: "",
     permissions: Object.fromEntries(permissionKeys.map((k) => [k, false])),
   });
   const [isSupreme, setIsSupreme] = useState(false);
@@ -260,6 +262,8 @@ const SecuritySection = ({ role, token, admin }) => {
           email: trimmedEmail,
           password: newAdmin.password,
           role: selectedRole,
+          employeeId: newAdmin.employeeId.trim().toUpperCase(),
+          doj: newAdmin.doj,
           permissions: newAdmin.permissions,
         },
         authConfig
@@ -275,6 +279,8 @@ const SecuritySection = ({ role, token, admin }) => {
         role: "",
         email: "",
         password: "",
+        employeeId: "",
+        doj: "",
         permissions: Object.fromEntries(permissionKeys.map((k) => [k, false])),
       });
       await fetchAdmins();
@@ -295,7 +301,8 @@ const SecuritySection = ({ role, token, admin }) => {
       (a) =>
         (a.name || "").toLowerCase().includes(q) ||
         (a.email || "").toLowerCase().includes(q) ||
-        (a.role || "").toLowerCase().includes(q)
+        (a.role || "").toLowerCase().includes(q) ||
+        (a.employeeId || "").toLowerCase().includes(q)
     );
   }, [search, admins]);
 
@@ -447,6 +454,33 @@ const SecuritySection = ({ role, token, admin }) => {
                     </option>
                   ))}
                 </select>
+
+                <input
+                  id="new-user-employee-id"
+                  type="text"
+                  aria-label="Employee ID"
+                  placeholder="Employee ID (e.g. UV-260021)"
+                  className="border rounded-lg px-4 py-2 bg-slate-50 w-full uppercase placeholder:normal-case"
+                  value={newAdmin.employeeId}
+                  onChange={(e) =>
+                    setNewAdmin({
+                      ...newAdmin,
+                      employeeId: e.target.value.toUpperCase(),
+                    })
+                  }
+                />
+
+                <input
+                  id="new-user-doj"
+                  type="date"
+                  aria-label="Date of Joining"
+                  title="Date of Joining"
+                  className="border rounded-lg px-4 py-2 bg-slate-50 w-full"
+                  value={newAdmin.doj}
+                  onChange={(e) =>
+                    setNewAdmin({ ...newAdmin, doj: e.target.value })
+                  }
+                />
               </div>
 
               <div className="bg-slate-100/70 border border-slate-200 rounded-2xl p-4 mb-6">

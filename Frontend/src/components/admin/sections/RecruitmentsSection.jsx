@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Filter,
@@ -14,17 +14,40 @@ import {
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import axios from "../../../axiosConfig";
+import { supabase } from "../../../supabaseClient";
 import RecruitmentCard from "./RecruitmentCard";
 import RecruitmentAddModal from "./RecruitmentAddModal";
 import { getCache, setCache } from "../../../utils/apiCache";
 import { CardGridSkeleton } from "../layout/SkeletonLoader";
 import RefreshingIndicator from "../layout/RefreshingIndicator";
 
-const RecruitmentsSection = ({ onRecruitmentsSeen }) => {
+const upsertRecruitment = (list, record) => {
+  if (!record) return list;
+  const recordId = String(record._id || record.id);
+  const exists = list.some((item) => String(item._id || item.id) === recordId);
+  if (exists) {
+    return list.map((item) =>
+      String(item._id || item.id) === recordId ? { ...item, ...record } : item
+    );
+  }
+  return [record, ...list];
+};
+
+const removeRecruitment = (list, id) => {
+  const targetId = String(id);
+  return list.filter((item) => String(item._id || item.id) !== targetId);
+};
+
+const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
   const [filter, setFilter] = useState("All");
   const cacheKey = "recruitments:all";
   const initialCache = getCache(cacheKey);
   const hasCache = !!initialCache;
+
+  const authConfig = useMemo(
+    () => (token ? { headers: { Authorization: `Bearer ${token}` } } : undefined),
+    [token]
+  );
 
   const [recruits, setRecruits] = useState(() => initialCache || []);
   const [loading, setLoading] = useState(!hasCache);
@@ -32,38 +55,99 @@ const RecruitmentsSection = ({ onRecruitmentsSeen }) => {
   const [error, setError] = useState(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
 
-  useEffect(() => {
-    const fetchRecruits = async () => {
+  const fetchRecruits = useCallback(
+    async ({ silent = false } = {}) => {
       const cached = getCache(cacheKey);
-      if (!cached) setLoading(true);
-      else setRefreshing(true);
+      if (!silent) {
+        if (!cached) setLoading(true);
+        else setRefreshing(true);
+      }
 
       try {
-        const res = await axios.get("/recruitments");
+        const res = await axios.get("/recruitments", authConfig);
         const dataList = res.data?.data || [];
         setCache(cacheKey, dataList);
         setRecruits(dataList);
+        setError(null);
         if (onRecruitmentsSeen) {
           onRecruitmentsSeen();
         }
       } catch {
-        setError("Failed to fetch recruitments");
+        if (!silent) setError("Failed to fetch recruitments");
       } finally {
         setLoading(false);
         setRefreshing(false);
       }
-    };
+    },
+    [authConfig, onRecruitmentsSeen]
+  );
+
+  const fetchRef = useRef(fetchRecruits);
+  fetchRef.current = fetchRecruits;
+
+  useEffect(() => {
     fetchRecruits();
-  }, [onRecruitmentsSeen]);
+
+    const channel = supabase.channel("recruitments-realtime", {
+      config: { broadcast: { self: true } },
+    });
+
+    channel
+      .on("broadcast", { event: "RECRUITMENT_EVENT" }, (payload) => {
+        const data = payload.payload || payload || {};
+        const { type, record, id } = data;
+        setRecruits((prev) => {
+          let updated = prev;
+          if (type === "RECRUITMENT_DELETED" && id) {
+            updated = removeRecruitment(prev, id);
+          } else if (record) {
+            updated = upsertRecruitment(prev, record);
+          }
+          setCache(cacheKey, updated);
+          return updated;
+        });
+      })
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "recruitments",
+        },
+        () => {
+          fetchRef.current?.({ silent: true });
+        }
+      )
+      .subscribe();
+
+    const handleFocus = () => fetchRef.current?.({ silent: true });
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        fetchRef.current?.({ silent: true });
+      }
+    };
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      supabase.removeChannel(channel);
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [fetchRecruits]);
 
   const updateStatus = async (id, newStatus) => {
     try {
       await axios.put(
         `/recruitments/${id}/status`,
-        { status: newStatus }
+        { status: newStatus },
+        authConfig
       );
       setRecruits((prev) => {
-        const next = prev.map((r) => (r._id === id ? { ...r, status: newStatus } : r));
+        const next = prev.map((r) =>
+          String(r._id || r.id) === String(id) ? { ...r, status: newStatus } : r
+        );
         setCache(cacheKey, next);
         return next;
       });
@@ -91,6 +175,7 @@ const RecruitmentsSection = ({ onRecruitmentsSeen }) => {
   const exportExcel = async () => {
     try {
       const res = await axios.get("/recruitments/export", {
+        ...authConfig,
         responseType: "blob",
       });
       const url = window.URL.createObjectURL(new Blob([res.data]));
@@ -108,7 +193,7 @@ const RecruitmentsSection = ({ onRecruitmentsSeen }) => {
 
   const viewResume = async (id) => {
     try {
-      const res = await axios.get(`/recruitments/${id}`);
+      const res = await axios.get(`/recruitments/${id}`, authConfig);
       const rawData = res.data?.resumeData || "";
       const resumeName = res.data?.resumeName || "resume.pdf";
       if (!rawData) {
@@ -254,19 +339,17 @@ const RecruitmentsSection = ({ onRecruitmentsSeen }) => {
       <RecruitmentAddModal
         isOpen={isAddOpen}
         onClose={() => setIsAddOpen(false)}
-        onCreated={() => {
+        onCreated={(createdRecord) => {
           setIsAddOpen(false);
-          setLoading(true);
           setError(null);
-          axios
-            .get("/recruitments")
-            .then((res) => {
-              const list = res.data?.data || [];
-              setCache(cacheKey, list);
-              setRecruits(list);
-            })
-            .catch(() => setError("Failed to fetch recruitments"))
-            .finally(() => setLoading(false));
+          if (createdRecord) {
+            setRecruits((prev) => {
+              const updated = upsertRecruitment(prev, createdRecord);
+              setCache(cacheKey, updated);
+              return updated;
+            });
+          }
+          fetchRecruits({ silent: true });
         }}
       />
     </motion.div>

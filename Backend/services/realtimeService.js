@@ -146,3 +146,24 @@ export const emitLeaveRealtimeEvent = async ({ type, leave }) => {
   }
   await broadcastToChannel("leave-realtime-supreme", "LEAVE_EVENT", payload);
 };
+
+/**
+ * Broadcasts real-time Recruitment pipeline events (RECRUITMENT_CREATED | RECRUITMENT_UPDATED | RECRUITMENT_DELETED)
+ * to active Recruitments subscribers. Strips large base64 resume payloads from broadcast messages.
+ */
+export const emitRecruitmentRealtimeEvent = async ({ type, record = null, id = null }) => {
+  let lightRecord = record;
+  if (record && typeof record === "object") {
+    const { resumeData: _ignored, ...rest } = record;
+    lightRecord = rest;
+  }
+
+  const payload = {
+    type,
+    record: lightRecord,
+    id: id || record?.id || record?._id || null,
+    timestamp: new Date().toISOString(),
+  };
+
+  await broadcastToChannel("recruitments-realtime", "RECRUITMENT_EVENT", payload);
+};
