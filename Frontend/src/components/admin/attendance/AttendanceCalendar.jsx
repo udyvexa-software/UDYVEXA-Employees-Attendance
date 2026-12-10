@@ -56,7 +56,7 @@ export function determineStatus(logs, holiday, leave, isPast) {
   const inLogs = logs.filter((l) => l.type === "IN");
   if (!inLogs.length) return isPast ? "Absent" : "Default";
   const time = toISTMinutes(inLogs[0].timestamp);
-  const cutoff = 10 * 60 + 5; // 10:05 AM IST (matches backend !isTimeBefore(10, 5))
+  const cutoff = 9 * 60 + 5; // 9:05 AM IST (matches backend !isTimeBefore(9, 5))
   return time < cutoff ? "Present" : "Late";
 }
 

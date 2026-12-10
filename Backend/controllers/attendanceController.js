@@ -40,6 +40,11 @@ const getISTDateString = (date) => {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 };
 
+const LATE_IN_HOURS = 9;
+const LATE_IN_MINUTES = 5;
+const EARLY_OUT_HOURS = 18;
+const EARLY_OUT_MINUTES = 0;
+
 const isTimeBefore = (date, targetHours, targetMinutes) => {
   const { hours, minutes } = getISTComponents(date);
   return hours < targetHours || (hours === targetHours && minutes < targetMinutes);
@@ -88,9 +93,9 @@ export const markAttendance = async (req, res) => {
     if (logs.some((l) => l.type === type))
       return res.status(400).json({ message: `Already clocked ${type}` });
 
-    // Late IN after 10:05 IST ⇒ require reason
+    // Late IN from 09:05 IST ⇒ require reason
     if (type === "IN") {
-      if (!isTimeBefore(now, 10, 5)) {
+      if (!isTimeBefore(now, LATE_IN_HOURS, LATE_IN_MINUTES)) {
         if (!reason?.toString().trim()) {
           return res.status(422).json({
             requireReason: true,
@@ -100,9 +105,9 @@ export const markAttendance = async (req, res) => {
       }
     }
 
-    // Early OUT before 18:55 IST ⇒ require reason
+    // Early OUT before 18:00 IST ⇒ require reason
     if (type === "OUT") {
-      if (isTimeBefore(now, 18, 55)) {
+      if (isTimeBefore(now, EARLY_OUT_HOURS, EARLY_OUT_MINUTES)) {
         if (!reason?.toString().trim()) {
           return res.status(422).json({
             requireReason: true,
@@ -341,10 +346,10 @@ export const getReport = async (req, res) => {
       const firstInTimestamp = inLogs[0]?.timestamp;
       const lastOutTimestamp = outLogs[outLogs.length - 1]?.timestamp;
 
-      if (firstInTimestamp && !isTimeBefore(new Date(firstInTimestamp), 10, 5)) {
+      if (firstInTimestamp && !isTimeBefore(new Date(firstInTimestamp), LATE_IN_HOURS, LATE_IN_MINUTES)) {
         flags.push("Late");
       }
-      if (lastOutTimestamp && isTimeBefore(new Date(lastOutTimestamp), 18, 55)) {
+      if (lastOutTimestamp && isTimeBefore(new Date(lastOutTimestamp), EARLY_OUT_HOURS, EARLY_OUT_MINUTES)) {
         flags.push("Early");
       }
       return { flags: [...new Set(flags)], logs, isLeave };
@@ -473,10 +478,10 @@ export const getAllAttendance = async (req, res) => {
       const outLogs = dayLogs
         .filter((l) => l.type === "OUT")
         .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), 10, 5)) {
+      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), LATE_IN_HOURS, LATE_IN_MINUTES)) {
         flags.push("Late");
       }
-      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), 18, 55)) {
+      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), EARLY_OUT_HOURS, EARLY_OUT_MINUTES)) {
         flags.push("Early");
       }
       return {
@@ -555,10 +560,10 @@ export const exportAttendanceData = async (req, res) => {
       const outLogs = dayLogs
         .filter((l) => l.type === "OUT")
         .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), 10, 5)) {
+      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), LATE_IN_HOURS, LATE_IN_MINUTES)) {
         flags.push("Late");
       }
-      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), 18, 55)) {
+      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), EARLY_OUT_HOURS, EARLY_OUT_MINUTES)) {
         flags.push("Early");
       }
       return {
@@ -646,10 +651,10 @@ export const exportFullMonth = async (req, res) => {
       const outLogs = dayLogs
         .filter((l) => l.type === "OUT")
         .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), 10, 5)) {
+      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), LATE_IN_HOURS, LATE_IN_MINUTES)) {
         flags.push("Late");
       }
-      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), 18, 55)) {
+      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), EARLY_OUT_HOURS, EARLY_OUT_MINUTES)) {
         flags.push("Early");
       }
       return {

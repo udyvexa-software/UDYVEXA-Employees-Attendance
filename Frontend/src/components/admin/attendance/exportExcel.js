@@ -82,13 +82,13 @@ export default async function exportFullExcel({
         const lastOutTimestamp = outLogs.length > 0 ? new Date(outLogs[outLogs.length - 1].timestamp) : null;
 
         if (firstInTimestamp) {
-            if (!isTimeBefore(firstInTimestamp, 10, 5)) {
+            if (!isTimeBefore(firstInTimestamp, 9, 5)) {
                 summaryMap[sid].late++;
             }
         }
 
         if (lastOutTimestamp) {
-            if (isTimeBefore(lastOutTimestamp, 18, 55)) {
+            if (isTimeBefore(lastOutTimestamp, 18, 0)) {
                 summaryMap[sid].early++;
             }
         }
@@ -154,13 +154,13 @@ export default async function exportFullExcel({
       let isEarly = false;
 
       if (firstInTimestamp) {
-        if (!isTimeBefore(firstInTimestamp, 10, 5)) {
+        if (!isTimeBefore(firstInTimestamp, 9, 5)) {
             isLate = true;
         }
       }
 
       if (lastOutTimestamp) {
-        if (isTimeBefore(lastOutTimestamp, 18, 55)) {
+        if (isTimeBefore(lastOutTimestamp, 18, 0)) {
             isEarly = true;
         }
       }
