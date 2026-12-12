@@ -232,16 +232,30 @@ export const updateRecruitmentStatus = async (req, res) => {
 export const deleteRecruitment = async (req, res) => {
   try {
     const { id } = req.params;
-    const { error } = await supabase.from("recruitments").delete().eq("id", id);
+    if (!id) {
+      return res.status(400).json({ message: "Recruitment ID is required" });
+    }
+
+    const { data: deleted, error } = await supabase
+      .from("recruitments")
+      .delete()
+      .eq("id", id)
+      .select("id")
+      .maybeSingle();
+
     if (error) {
       return res.status(500).json({ message: "Delete failed", error: error.message });
     }
+    if (!deleted) {
+      return res.status(404).json({ message: "Recruitment not found" });
+    }
+
     emitRecruitmentRealtimeEvent({
       type: "RECRUITMENT_DELETED",
-      id,
+      id: deleted.id,
     }).catch((e) => console.error("Realtime recruitment delete emit failed:", e));
 
-    res.json({ message: "Recruitment deleted" });
+    res.json({ message: "Recruitment deleted", id: deleted.id });
   } catch (err) {
     res.status(500).json({ message: "Delete failed", error: err.message });
   }

@@ -11,6 +11,8 @@ import {
   X,
   Award,
   FileText,
+  Trash2,
+  AlertTriangle,
 } from "lucide-react";
 import confetti from "canvas-confetti";
 import axios from "../../../axiosConfig";
@@ -54,6 +56,8 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
   const [refreshing, setRefreshing] = useState(hasCache);
   const [error, setError] = useState(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [applicantToDelete, setApplicantToDelete] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
 
   const fetchRecruits = useCallback(
     async ({ silent = false } = {}) => {
@@ -154,6 +158,26 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
       if (newStatus === "Accepted" || newStatus === "Placed") triggerConfetti();
     } catch {
       alert("Failed to update status");
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    const targetId = applicantToDelete?._id || applicantToDelete?.id;
+    if (!targetId || deletingId) return;
+
+    setDeletingId(targetId);
+    try {
+      await axios.delete(`/recruitments/${targetId}`, authConfig);
+      setRecruits((prev) => {
+        const next = removeRecruitment(prev, targetId);
+        setCache(cacheKey, next);
+        return next;
+      });
+      setApplicantToDelete(null);
+    } catch (err) {
+      alert(err?.response?.data?.message || "Failed to delete recruitment");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -329,6 +353,10 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
                 applicant={applicant}
                 onUpdateStatus={updateStatus}
                 onViewResume={viewResume}
+                onDelete={setApplicantToDelete}
+                isDeleting={
+                  String(deletingId) === String(applicant._id || applicant.id)
+                }
                 index={i}
               />
             ))}
@@ -352,6 +380,81 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
           fetchRecruits({ silent: true });
         }}
       />
+
+      {applicantToDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => !deletingId && setApplicantToDelete(null)}
+        >
+          <div
+            className="bg-white rounded-3xl shadow-2xl border border-slate-200 p-6 md:p-7 w-full max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5 text-rose-600" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-800">
+                    Delete Recruitment
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    This permanently removes the record from the database.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!!deletingId}
+                onClick={() => setApplicantToDelete(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-slate-600 mb-6">
+              Are you sure you want to delete{" "}
+              <span className="font-semibold text-slate-800">
+                {applicantToDelete.fullName || "this applicant"}
+              </span>
+              {applicantToDelete.position ? (
+                <>
+                  {" "}
+                  (
+                  <span className="text-slate-700">
+                    {applicantToDelete.position}
+                  </span>
+                  )
+                </>
+              ) : null}
+              ? This action cannot be undone.
+            </p>
+
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={!!deletingId}
+                onClick={() => setApplicantToDelete(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold hover:bg-slate-200 transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!!deletingId}
+                onClick={handleConfirmDelete}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 text-white text-sm font-semibold hover:bg-rose-700 transition disabled:opacity-60"
+              >
+                <Trash2 className="w-4 h-4" />
+                {deletingId ? "Deleting..." : "Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 };
