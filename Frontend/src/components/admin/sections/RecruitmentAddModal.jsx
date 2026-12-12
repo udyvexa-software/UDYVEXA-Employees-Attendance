@@ -64,6 +64,27 @@ const INITIAL_FORM = {
   doj: "",
 };
 
+const KNOWN_POSITION_VALUES = new Set(
+  POSITION_OPTIONS.map((option) => option.value).filter((value) => value !== "Other")
+);
+
+const buildInitialFormState = (applicant) => {
+  if (!applicant) return INITIAL_FORM;
+  const rawPosition = String(applicant.position || "").trim();
+  const isKnownPosition = KNOWN_POSITION_VALUES.has(rawPosition);
+  return {
+    fullName: applicant.fullName || applicant.title || "",
+    gender: applicant.gender || "",
+    mobile: applicant.mobile || "",
+    email: applicant.email || "",
+    position: rawPosition ? (isKnownPosition ? rawPosition : "Other") : "",
+    positionOther: rawPosition && !isKnownPosition ? rawPosition : "",
+    availability: applicant.availability || "",
+    experience: applicant.experience || "",
+    doj: applicant.doj || "",
+  };
+};
+
 const getInitials = (name) => {
   const parts = String(name || "")
     .trim()
@@ -81,11 +102,21 @@ const formatFileSize = (bytes) => {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 };
 
-const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
+const RecruitmentAddModal = ({
+  isOpen,
+  onClose,
+  onCreated,
+  onUpdated,
+  initialApplicant = null,
+  token,
+}) => {
+  const isEditMode = Boolean(initialApplicant);
   const [activeStep, setActiveStep] = useState(0);
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [resumeFile, setResumeFile] = useState(null);
   const [resumeData, setResumeData] = useState("");
+  const [hasExistingResume, setHasExistingResume] = useState(false);
+  const [existingResumeName, setExistingResumeName] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -102,7 +133,21 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
     if (!isOpen) return;
     setError("");
     setActiveStep(0);
-  }, [isOpen]);
+    if (initialApplicant) {
+      setFormData(buildInitialFormState(initialApplicant));
+      setResumeFile(null);
+      setResumeData("");
+      const hasResume = Boolean(initialApplicant.resumeData);
+      setHasExistingResume(hasResume);
+      setExistingResumeName(hasResume ? initialApplicant.resumeName || "resume.pdf" : "");
+    } else {
+      setFormData(INITIAL_FORM);
+      setResumeFile(null);
+      setResumeData("");
+      setHasExistingResume(false);
+      setExistingResumeName("");
+    }
+  }, [isOpen, initialApplicant]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -171,6 +216,8 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
   const clearResume = () => {
     setResumeFile(null);
     setResumeData("");
+    setHasExistingResume(false);
+    setExistingResumeName("");
     setError("");
   };
 
@@ -188,7 +235,9 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
     if (!positionValue) return { message: "Applying for Position is required.", step: 1 };
     if (!formData.availability) return { message: "Joining Availability is required.", step: 1 };
     if (!formData.experience) return { message: "Total Experience is required.", step: 1 };
-    if (!resumeData || !resumeFile) return { message: "Resume file (PDF/DOC) is required.", step: 1 };
+    if (!isEditMode && (!resumeData || !resumeFile)) {
+      return { message: "Resume file (PDF/DOC) is required.", step: 1 };
+    }
     return null;
   };
 
@@ -213,7 +262,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
     setError("");
     setSubmitting(true);
     try {
-      const res = await axios.post("/recruitments", {
+      const payload = {
         fullName: formData.fullName.trim(),
         gender: formData.gender,
         mobile: formData.mobile.trim(),
@@ -222,17 +271,39 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
         availability: formData.availability,
         experience: formData.experience,
         doj: formData.doj,
-        resumeName: resumeFile?.name || "resume.pdf",
-        resumeData: resumeData,
-      });
-      if (onCreated) onCreated(res.data?.recruitment);
-      setFormData(INITIAL_FORM);
-      setResumeFile(null);
-      setResumeData("");
-      setActiveStep(0);
-      onClose();
+      };
+
+      if (resumeFile && resumeData) {
+        payload.resumeName = resumeFile.name || "resume.pdf";
+        payload.resumeData = resumeData;
+      }
+
+      if (isEditMode) {
+        const targetId = initialApplicant._id || initialApplicant.id;
+        const authConfig = token
+          ? { headers: { Authorization: `Bearer ${token}` } }
+          : undefined;
+        const res = await axios.put(`/recruitments/${targetId}`, payload, authConfig);
+        if (onUpdated) onUpdated(res.data?.recruitment);
+        onClose();
+      } else {
+        const res = await axios.post("/recruitments", {
+          ...payload,
+          resumeName: payload.resumeName || "resume.pdf",
+          resumeData: payload.resumeData || "",
+        });
+        if (onCreated) onCreated(res.data?.recruitment);
+        setFormData(INITIAL_FORM);
+        setResumeFile(null);
+        setResumeData("");
+        setActiveStep(0);
+        onClose();
+      }
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to save recruitment");
+      setError(
+        err.response?.data?.message ||
+          (isEditMode ? "Failed to update recruitment" : "Failed to save recruitment")
+      );
     } finally {
       setSubmitting(false);
     }
@@ -247,8 +318,10 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
   const roleDetailsDone = Boolean(
     positionValue && formData.availability && formData.experience
   );
-  const resumeDone = Boolean(resumeFile && resumeData);
-  const stepTwoDone = roleDetailsDone && resumeDone;
+  const activeResumeName =
+    resumeFile?.name || (isEditMode && hasExistingResume ? existingResumeName : "");
+  const resumeDone = Boolean((resumeFile && resumeData) || (isEditMode && hasExistingResume));
+  const stepTwoDone = roleDetailsDone && (resumeDone || isEditMode);
 
   const checklist = [
     { label: "Personal contact details", done: stepOneDone },
@@ -295,10 +368,12 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                       id="add-recruitment-title"
                       className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight"
                     >
-                      Add Recruitment Applicant
+                      {isEditMode ? "Update Candidate Details" : "Add Recruitment Applicant"}
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Capture candidate identity, role fit, joining schedule, and resume
+                      {isEditMode
+                        ? "Modify candidate identity, role fit, joining schedule, or resume"
+                        : "Capture candidate identity, role fit, joining schedule, and resume"}
                     </p>
                   </div>
 
@@ -611,7 +686,8 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
 
                     <div>
                       <span className="text-xs font-semibold text-slate-700 block mb-1.5">
-                        Upload Resume (PDF/DOC) <span className="text-rose-500">*</span>
+                        Upload Resume (PDF/DOC){" "}
+                        {!isEditMode && <span className="text-rose-500">*</span>}
                       </span>
 
                       <input
@@ -622,7 +698,7 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                         className="hidden"
                       />
 
-                      {!resumeFile ? (
+                      {!resumeFile && !(isEditMode && hasExistingResume) ? (
                         <div
                           role="button"
                           tabIndex={0}
@@ -669,10 +745,12 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                             </div>
                             <div className="min-w-0">
                               <p className="text-xs sm:text-sm font-bold text-slate-800 truncate">
-                                {resumeFile.name}
+                                {activeResumeName}
                               </p>
                               <p className="text-[11px] text-emerald-700 font-medium">
-                                {formatFileSize(resumeFile.size)} · Ready to upload
+                                {resumeFile
+                                  ? `${formatFileSize(resumeFile.size)} · Ready to upload`
+                                  : "Existing resume attached · Keep or replace"}
                               </p>
                             </div>
                           </div>
@@ -684,14 +762,16 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                             >
                               Replace
                             </button>
-                            <button
-                              type="button"
-                              onClick={clearResume}
-                              aria-label="Remove resume"
-                              className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {!isEditMode && (
+                              <button
+                                type="button"
+                                onClick={clearResume}
+                                aria-label="Remove resume"
+                                className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       )}
@@ -744,11 +824,13 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                     >
                       {submitting ? (
                         <>
-                          <Loader2 className="w-4 h-4 animate-spin" /> Saving...
+                          <Loader2 className="w-4 h-4 animate-spin" />{" "}
+                          {isEditMode ? "Updating..." : "Saving..."}
                         </>
                       ) : (
                         <>
-                          <Check className="w-4 h-4" /> Save Recruitment
+                          <Check className="w-4 h-4" />{" "}
+                          {isEditMode ? "Update Details" : "Save Recruitment"}
                         </>
                       )}
                     </button>
@@ -865,12 +947,14 @@ const RecruitmentAddModal = ({ isOpen, onClose, onCreated }) => {
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-slate-200 truncate">
-                    {resumeFile ? resumeFile.name : "No resume attached"}
+                    {activeResumeName || "No resume attached"}
                   </p>
                   <p className="text-[11px] text-slate-400">
                     {resumeFile
                       ? `${formatFileSize(resumeFile.size)} · Verified`
-                      : "Upload PDF or DOC in Step 02"}
+                      : hasExistingResume
+                        ? "Existing resume kept"
+                        : "Upload PDF or DOC in Step 02"}
                   </p>
                 </div>
               </div>

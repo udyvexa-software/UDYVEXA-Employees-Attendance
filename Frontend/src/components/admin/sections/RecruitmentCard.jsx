@@ -13,6 +13,7 @@ import {
   Clock,
   Users,
   Trash2,
+  Pencil,
 } from "lucide-react";
 
 const statusConfig = {
@@ -38,6 +39,7 @@ const RecruitmentCard = ({
   applicant,
   onUpdateStatus,
   onViewResume,
+  onEdit,
   onDelete,
   isDeleting = false,
   index,
@@ -85,7 +87,7 @@ const RecruitmentCard = ({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <div
               className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-full font-medium ${
                 statusMeta.style
@@ -94,6 +96,16 @@ const RecruitmentCard = ({
               <StatusIcon className="w-3 h-3" />
               {currentStatus}
             </div>
+            <button
+              type="button"
+              onClick={() => onEdit?.(applicant)}
+              disabled={isDeleting}
+              className="p-2 rounded-xl text-slate-400 hover:bg-sky-50 hover:text-[#018ffc] transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              title="Update Details"
+              aria-label={`Update details for ${applicant.fullName || "applicant"}`}
+            >
+              <Pencil className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => onDelete?.(applicant)}

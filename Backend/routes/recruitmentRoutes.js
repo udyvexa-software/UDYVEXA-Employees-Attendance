@@ -4,6 +4,7 @@ import {
   createRecruitment,
   getRecruitments,
   getRecruitmentById,
+  updateRecruitment,
   deleteRecruitment,
   exportRecruitmentsToExcel,
   updateRecruitmentStatus,
@@ -36,6 +37,9 @@ router.get('/:id', verifyAuth, canAccessRecruitments, getRecruitmentById);
 
 // Protected route to update recruitment status
 router.put('/:id/status', verifyAuth, canAccessRecruitments, updateRecruitmentStatus);
+
+// Protected route to update recruitment details
+router.put('/:id', verifyAuth, canAccessRecruitments, updateRecruitment);
 
 // Protected route to delete a recruitment
 router.delete('/:id', verifyAuth, canAccessRecruitments, deleteRecruitment);

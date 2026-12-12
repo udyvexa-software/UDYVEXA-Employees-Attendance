@@ -56,6 +56,7 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
   const [refreshing, setRefreshing] = useState(hasCache);
   const [error, setError] = useState(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [editingApplicant, setEditingApplicant] = useState(null);
   const [applicantToDelete, setApplicantToDelete] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
 
@@ -353,6 +354,7 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
                 applicant={applicant}
                 onUpdateStatus={updateStatus}
                 onViewResume={viewResume}
+                onEdit={setEditingApplicant}
                 onDelete={setApplicantToDelete}
                 isDeleting={
                   String(deletingId) === String(applicant._id || applicant.id)
@@ -365,14 +367,31 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
       </AnimatePresence>
 
       <RecruitmentAddModal
-        isOpen={isAddOpen}
-        onClose={() => setIsAddOpen(false)}
+        isOpen={isAddOpen || Boolean(editingApplicant)}
+        initialApplicant={editingApplicant}
+        token={token}
+        onClose={() => {
+          setIsAddOpen(false);
+          setEditingApplicant(null);
+        }}
         onCreated={(createdRecord) => {
           setIsAddOpen(false);
           setError(null);
           if (createdRecord) {
             setRecruits((prev) => {
               const updated = upsertRecruitment(prev, createdRecord);
+              setCache(cacheKey, updated);
+              return updated;
+            });
+          }
+          fetchRecruits({ silent: true });
+        }}
+        onUpdated={(updatedRecord) => {
+          setEditingApplicant(null);
+          setError(null);
+          if (updatedRecord) {
+            setRecruits((prev) => {
+              const updated = upsertRecruitment(prev, updatedRecord);
               setCache(cacheKey, updated);
               return updated;
             });
