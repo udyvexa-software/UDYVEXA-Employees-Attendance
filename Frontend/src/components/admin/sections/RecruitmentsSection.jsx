@@ -19,6 +19,7 @@ import axios from "../../../axiosConfig";
 import { supabase } from "../../../supabaseClient";
 import RecruitmentCard from "./RecruitmentCard";
 import RecruitmentAddModal from "./RecruitmentAddModal";
+import RecruitmentDetailsModal from "./RecruitmentDetailsModal";
 import { getCache, setCache } from "../../../utils/apiCache";
 import { CardGridSkeleton } from "../layout/SkeletonLoader";
 import RefreshingIndicator from "../layout/RefreshingIndicator";
@@ -56,9 +57,19 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
   const [refreshing, setRefreshing] = useState(hasCache);
   const [error, setError] = useState(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [selectedApplicant, setSelectedApplicant] = useState(null);
   const [editingApplicant, setEditingApplicant] = useState(null);
   const [applicantToDelete, setApplicantToDelete] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+
+  const activeSelectedApplicant = useMemo(() => {
+    if (!selectedApplicant) return null;
+    const targetId = String(selectedApplicant._id || selectedApplicant.id);
+    return (
+      recruits.find((r) => String(r._id || r.id) === targetId) ||
+      selectedApplicant
+    );
+  }, [selectedApplicant, recruits]);
 
   const fetchRecruits = useCallback(
     async ({ silent = false } = {}) => {
@@ -111,6 +122,11 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
           setCache(cacheKey, updated);
           return updated;
         });
+        if (type === "RECRUITMENT_DELETED" && id) {
+          setSelectedApplicant((curr) =>
+            curr && String(curr._id || curr.id) === String(id) ? null : curr
+          );
+        }
       })
       .on(
         "postgres_changes",
@@ -174,6 +190,9 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
         setCache(cacheKey, next);
         return next;
       });
+      setSelectedApplicant((curr) =>
+        curr && String(curr._id || curr.id) === String(targetId) ? null : curr
+      );
       setApplicantToDelete(null);
     } catch (err) {
       alert(err?.response?.data?.message || "Failed to delete recruitment");
@@ -347,11 +366,12 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
           </p>
         )}
         {!loading && (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6 items-stretch">
             {filtered.map((applicant, i) => (
               <RecruitmentCard
                 key={applicant._id || applicant.id || `applicant-${i}`}
                 applicant={applicant}
+                onViewDetails={setSelectedApplicant}
                 onUpdateStatus={updateStatus}
                 onViewResume={viewResume}
                 onEdit={setEditingApplicant}
@@ -365,6 +385,22 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
           </div>
         )}
       </AnimatePresence>
+
+      <RecruitmentDetailsModal
+        applicant={activeSelectedApplicant}
+        onClose={() => setSelectedApplicant(null)}
+        onViewResume={viewResume}
+        onUpdateStatus={updateStatus}
+        onEdit={setEditingApplicant}
+        onDelete={setApplicantToDelete}
+        isDeleting={
+          Boolean(
+            activeSelectedApplicant &&
+              String(deletingId) ===
+                String(activeSelectedApplicant._id || activeSelectedApplicant.id)
+          )
+        }
+      />
 
       <RecruitmentAddModal
         isOpen={isAddOpen || Boolean(editingApplicant)}
