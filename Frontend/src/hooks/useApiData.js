@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { getCache, setCache, subscribeCache } from "../utils/apiCache";
 
 /**
- * Custom SWR Hook for AspireNext Admin Dashboard
+ * Custom SWR Hook for UDYVEXA Admin Dashboard
  * Handles Stale-While-Revalidate caching, zero-empty-state flashing,
  * background revalidation, error fallbacks, and user isolation.
  */

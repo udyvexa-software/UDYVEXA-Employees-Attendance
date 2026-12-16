@@ -1,5 +1,5 @@
 -- =========================================================
--- ASPIRE ADMIN DASHBOARD — SUPABASE (POSTGRESQL) SCHEMA DDL
+-- UDYVEXA ADMIN DASHBOARD — SUPABASE (POSTGRESQL) SCHEMA DDL
 -- =========================================================
 
 -- Enable UUID extension
@@ -17,17 +17,13 @@ CREATE TABLE IF NOT EXISTS public.admins (
     profile_picture TEXT DEFAULT '',
     permissions JSONB DEFAULT '{
       "attendance": false,
-      "exams": false,
-      "studentLeads": false,
-      "scholarships": false,
-      "collaborations": false,
-      "recruitments": false,
-      "security": false,
-      "mouUploads": false,
+      "leave-management": false,
       "tasks": false,
-      "academic-partners": false,
-      "frp": false,
-      "payroll": false
+      "payroll": false,
+      "recruitments": false,
+      "collaborations": false,
+      "security": false,
+      "mouUploads": false
     }'::jsonb,
     status TEXT DEFAULT 'active',
     department TEXT DEFAULT '',

@@ -35,12 +35,13 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
 
   useEffect(() => {
     setInternalTask(task);
-    if (task?._id && (!task.title || !task.requests)) {
+    const taskId = task?._id || task?.id;
+    if (taskId && (!task.title || !task.requests)) {
       axios
         .get("/tasks")
         .then((res) => {
           const list = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-          const found = list.find((t) => String(t._id) === String(task._id));
+          const found = list.find((t) => String(t._id || t.id) === String(taskId));
           if (found) setInternalTask(found);
         })
         .catch(() => {});
@@ -178,11 +179,13 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
             {/* Task Meta Information */}
             <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-3">
               <div>
-                <h3 className="font-bold text-base text-slate-800">{internalTask.title}</h3>
-                <p className="text-sm text-slate-600 mt-1 leading-relaxed">{internalTask.description}</p>
+                <h3 className="font-bold text-base text-slate-800 break-words">{internalTask.title}</h3>
+                <p className="text-sm text-slate-600 mt-1.5 leading-relaxed whitespace-pre-wrap break-words">
+                  {internalTask.description || "No description provided."}
+                </p>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-2 border-t border-slate-200/60">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs pt-2 border-t border-slate-200/60">
                 <div>
                   <p className="text-slate-500 font-medium">Assigned To</p>
                   <p className="font-semibold text-slate-700 mt-0.5">{internalTask.assignedTo?.name || "N/A"}</p>
@@ -190,6 +193,12 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
                 <div>
                   <p className="text-slate-500 font-medium">Assigned By</p>
                   <p className="font-semibold text-slate-700 mt-0.5">{internalTask.assignedBy?.name || "N/A"}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500 font-medium">Due Date</p>
+                  <p className="font-semibold text-slate-700 mt-0.5">
+                    {internalTask.dueDate ? new Date(internalTask.dueDate).toLocaleDateString("en-CA") : "N/A"}
+                  </p>
                 </div>
                 <div>
                   <p className="text-slate-500 font-medium">Status</p>

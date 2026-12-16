@@ -265,7 +265,7 @@ export default function SupremeView({
 
           {/* 3. Four KPI Summary Stat Cards (Exact Image 2 cards grid) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Card 1: Total Students / Records */}
+            {/* Card 1: Total Records */}
             <div className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs relative overflow-hidden flex items-center justify-between group hover:shadow-md transition-all">
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-slate-500">Total Records</p>

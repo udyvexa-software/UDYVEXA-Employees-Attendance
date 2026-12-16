@@ -137,6 +137,7 @@ const TasksSection = ({
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [taskToDelete, setTaskToDelete] = useState(null);
   const [currentRequestTask, setCurrentRequestTask] = useState(null);
+  const [currentDetailsTask, setCurrentDetailsTask] = useState(null);
   const [isCreateUpdateModalOpen, setIsCreateUpdateModalOpen] = useState(false);
   const [editingUpdate, setEditingUpdate] = useState(null);
   const [dailyUpdatesPage, setDailyUpdatesPage] = useState(1);
@@ -512,6 +513,20 @@ const TasksSection = ({
       lastAutoOpenedTaskRef.current = updatedTask;
       setSelectedTask(updatedTask);
     }
+    if (
+      currentDetailsTask &&
+      String(currentDetailsTask._id || currentDetailsTask.id) ===
+        String(updatedTask._id || updatedTask.id)
+    ) {
+      setCurrentDetailsTask(updatedTask);
+    }
+    if (
+      currentRequestTask &&
+      String(currentRequestTask._id || currentRequestTask.id) ===
+        String(updatedTask._id || updatedTask.id)
+    ) {
+      setCurrentRequestTask(updatedTask);
+    }
   };
 
   const handleUpdateCreated = (newUpdate) => {
@@ -702,32 +717,36 @@ const TasksSection = ({
 
   const openDetailsModal = async (task) => {
     if (!task) return;
-    activeModalTaskRef.current = task._id;
+    const targetId = task._id || task.id;
+    activeModalTaskRef.current = targetId;
     setIsRequestModalOpen(false);
+    setCurrentDetailsTask(task);
     if (setSelectedTask) {
       lastAutoOpenedTaskRef.current = task;
       setSelectedTask(task);
     }
     setIsDetailsModalOpen(true);
     window.dispatchEvent(
-      new CustomEvent("taskRequestsRead", { detail: { taskId: task._id } })
+      new CustomEvent("taskRequestsRead", { detail: { taskId: targetId } })
     );
     try {
       let res;
       try {
-        res = await axios.post(`/tasks/${task._id}/notifications/read`);
+        res = await axios.post(`/tasks/${targetId}/notifications/read`);
       } catch {
-        res = await axios.put(`/tasks/${task._id}/requests/mark-read`);
+        res = await axios.put(`/tasks/${targetId}/requests/mark-read`);
       }
-      if (activeModalTaskRef.current !== task._id) return;
+      if (activeModalTaskRef.current !== targetId) return;
       const updatedTask = res.data?.task || res.data;
-      if (updatedTask?._id) {
+      if (updatedTask?._id || updatedTask?.id) {
+        const updatedId = updatedTask._id || updatedTask.id;
         setTasks((prevTasks) =>
-          prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
+          prevTasks.map((t) => ((t._id || t.id) === updatedId ? updatedTask : t))
         );
         setCreatedTasks((prevTasks) =>
-          prevTasks.map((t) => (t._id === updatedTask._id ? updatedTask : t))
+          prevTasks.map((t) => ((t._id || t.id) === updatedId ? updatedTask : t))
         );
+        setCurrentDetailsTask(updatedTask);
         if (setSelectedTask) {
           lastAutoOpenedTaskRef.current = updatedTask;
           setSelectedTask(updatedTask);
@@ -957,9 +976,10 @@ const TasksSection = ({
           onClose={() => {
             activeModalTaskRef.current = null;
             setIsDetailsModalOpen(false);
+            setCurrentDetailsTask(null);
             if (setSelectedTask) setSelectedTask(null);
           }}
-          task={selectedTask}
+          task={currentDetailsTask || selectedTask}
           admin={admin}
           onTaskUpdated={handleTaskUpdated}
         />
@@ -1252,10 +1272,12 @@ const TasksSection = ({
         <TaskDetailsModal
           isOpen={isDetailsModalOpen}
           onClose={() => {
+            activeModalTaskRef.current = null;
             setIsDetailsModalOpen(false);
-            setSelectedTask(null);
+            setCurrentDetailsTask(null);
+            if (setSelectedTask) setSelectedTask(null);
           }}
-          task={selectedTask}
+          task={currentDetailsTask || selectedTask}
           admin={admin}
           onTaskUpdated={handleTaskUpdated}
         />
@@ -1509,6 +1531,19 @@ const TasksSection = ({
                         role === "Manager" ||
                         String(task.assignedBy?._id || task.assignedBy?.id) ===
                           String(admin?._id || admin?.id);
+                      const myIdStr = String(admin?._id || admin?.id || "");
+                      const unreadRequests = (task.requests || []).filter((req) => {
+                        const reqUserId = String(
+                          req.requestedBy?._id || req.requestedBy?.id || req.requestedBy || ""
+                        );
+                        if (myIdStr && reqUserId === myIdStr) return false;
+                        return role === "Supreme" ? !req.readBySupreme : !req.readByNormal;
+                      }).length;
+                      const commentText =
+                        task.latestComment ||
+                        (task.requests && task.requests.length > 0
+                          ? task.requests[task.requests.length - 1]?.message
+                          : "No comments");
                       return (
                         <div
                           key={taskId}
@@ -1519,7 +1554,11 @@ const TasksSection = ({
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <h4 className="text-sm sm:text-base font-bold text-[#102B50] truncate">
+                                  <h4
+                                    onClick={() => openDetailsModal(task)}
+                                    className="text-sm sm:text-base font-bold text-[#102B50] hover:text-[#1677E8] break-words cursor-pointer transition-colors"
+                                    title="Click to preview full task details"
+                                  >
                                     {task.title}
                                   </h4>
                                   <span
@@ -1539,21 +1578,21 @@ const TasksSection = ({
                                     {task.status}
                                   </span>
                                 </div>
-                                <p className="text-xs text-slate-600 mt-1.5 line-clamp-2">
+                                <p className="text-xs text-slate-600 mt-1.5 whitespace-pre-wrap break-words leading-relaxed">
                                   {task.description}
                                 </p>
                               </div>
                             </div>
 
                             <div className="mt-3 pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-                                <span className="inline-flex items-center gap-1">
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 min-w-0 flex-1">
+                                <span className="inline-flex items-center gap-1 shrink-0">
                                   <User size={12} className="text-[#1677E8]" />
                                   <strong className="text-slate-700">
                                     {task.assignedBy?.name || "Supreme Admin"}
                                   </strong>
                                 </span>
-                                <span className="inline-flex items-center gap-1">
+                                <span className="inline-flex items-center gap-1 shrink-0">
                                   <Calendar size={12} className="text-[#1677E8]" />
                                   Due{" "}
                                   <strong className="text-slate-700">
@@ -1561,15 +1600,15 @@ const TasksSection = ({
                                   </strong>
                                 </span>
                                 <span
-                                  className="inline-flex items-center gap-1 truncate max-w-[200px]"
-                                  title={task.latestComment || "No comments"}
+                                  className="inline-flex items-start gap-1.5 min-w-0 break-words"
+                                  title={commentText}
                                 >
-                                  <MessageSquare size={12} className="text-slate-400" />
-                                  {task.latestComment || "No comments"}
+                                  <MessageSquare size={12} className="text-slate-400 shrink-0 mt-0.5" />
+                                  <span className="break-words">{commentText}</span>
                                 </span>
                               </div>
 
-                              <div className="flex items-center gap-2 shrink-0">
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
                                 <select
                                   value={task.status}
                                   onChange={(e) =>
@@ -1582,6 +1621,20 @@ const TasksSection = ({
                                   <option value="In Progress">In Progress</option>
                                   <option value="Completed">Completed</option>
                                 </select>
+                                <button
+                                  type="button"
+                                  onClick={() => openDetailsModal(task)}
+                                  className="relative inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/80 border border-slate-200 text-[#102B50] rounded-lg text-xs font-semibold transition cursor-pointer"
+                                  title="Preview full task details & discussion"
+                                >
+                                  <Eye size={14} className="text-[#1677E8]" />
+                                  <span>View Details</span>
+                                  {unreadRequests > 0 && (
+                                    <span className="inline-flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white">
+                                      {unreadRequests}
+                                    </span>
+                                  )}
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => openRequestModal(task)}

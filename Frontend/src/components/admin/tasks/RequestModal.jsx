@@ -144,8 +144,8 @@ const RequestModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
               <div className="p-2 bg-indigo-100 text-indigo-600 rounded-xl">
                 <MessageSquare size={20} />
               </div>
-              <div>
-                <h2 className="text-base font-bold text-slate-800 line-clamp-1">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-800 break-words">
                   {internalTask.title}
                 </h2>
                 <p className="text-xs text-slate-500">Task Communication</p>

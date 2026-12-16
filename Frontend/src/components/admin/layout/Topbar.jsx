@@ -366,7 +366,7 @@ export default function Topbar({
     }
     onChangeTab(target);
 
-    // 2. Mark notification as read in MongoDB asynchronously in background
+    // 2. Mark notification as read in Supabase asynchronously in background
     (async () => {
       try {
         if (notification.type === "supreme_task" || notification.type === "normal_task") {

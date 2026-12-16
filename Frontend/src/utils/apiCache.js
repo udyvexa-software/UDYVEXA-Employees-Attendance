@@ -1,7 +1,7 @@
 // Frontend/src/utils/apiCache.js
 
 /**
- * Global In-Memory Cache Store for AspireNext Admin Dashboard
+ * Global In-Memory Cache Store for UDYVEXA Admin Dashboard
  * Implements Stale-While-Revalidate caching, parameter-aware keying,
  * user-isolation, and subscriber notifications for background updates.
  */

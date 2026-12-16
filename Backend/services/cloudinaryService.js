@@ -7,7 +7,7 @@ dotenv.config();
 
 export const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const CLOUDINARY_LEAVE_FOLDER =
-  process.env.CLOUDINARY_FOLDER || "aspire-next/leave-documents";
+  process.env.CLOUDINARY_FOLDER || "udyvexa/leave-documents";
 
 export const ALLOWED_MIME_TYPES = [
   "application/pdf",

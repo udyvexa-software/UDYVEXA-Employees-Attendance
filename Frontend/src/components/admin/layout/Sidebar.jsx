@@ -54,7 +54,6 @@ export default function Sidebar({
     role === "Supreme"
       ? navItems
       : navItems.filter((item) => {
-        if (item.id === "student-onboarding") return safePermissions[item.id] !== false;
         if (item.id === "leave-management") {
           return safePermissions["leave-management"] !== undefined
             ? safePermissions["leave-management"] === true

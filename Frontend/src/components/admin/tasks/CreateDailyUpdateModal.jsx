@@ -70,7 +70,6 @@ const CreateDailyUpdateModal = ({
       const currentAssignedBy =
         existingUpdate.assignedBy &&
         existingUpdate.assignedBy !== "UDYVEXA Super Admin" &&
-        existingUpdate.assignedBy !== "Aspire Super Admin" &&
         existingUpdate.assignedBy !== "Admin"
           ? existingUpdate.assignedBy
           : DEFAULT_ASSIGNEE.name;
