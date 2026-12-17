@@ -14,6 +14,8 @@ import {
   Award,
   Pencil,
   Trash2,
+  BadgeCheck,
+  UserCheck,
 } from "lucide-react";
 
 import {
@@ -50,6 +52,20 @@ const RecruitmentDetailsModal = ({
   const detailItems = applicant
     ? [
         {
+          label: "Employee ID",
+          value: applicant.employeeId || "Not Assigned",
+          icon: BadgeCheck,
+          iconColor: "text-indigo-600 bg-indigo-50",
+        },
+        {
+          label: "Onboarding Status",
+          value: applicant.isOnboarded ? "Account Active" : "Pending Onboarding",
+          icon: UserCheck,
+          iconColor: applicant.isOnboarded
+            ? "text-emerald-600 bg-emerald-50"
+            : "text-amber-600 bg-amber-50",
+        },
+        {
           label: "Email Address",
           value: applicant.email || "—",
           href: applicant.email ? `mailto:${applicant.email}` : null,
@@ -58,6 +74,20 @@ const RecruitmentDetailsModal = ({
           fullWidth: true,
           breakAll: true,
         },
+        ...(applicant.accountEmail &&
+        applicant.accountEmail.toLowerCase() !== String(applicant.email || "").toLowerCase()
+          ? [
+              {
+                label: "Corporate Email",
+                value: applicant.accountEmail,
+                href: `mailto:${applicant.accountEmail}`,
+                icon: Mail,
+                iconColor: "text-[#018ffc] bg-sky-50",
+                fullWidth: true,
+                breakAll: true,
+              },
+            ]
+          : []),
         {
           label: "Mobile Number",
           value: applicant.mobile || "—",
@@ -282,15 +312,17 @@ const RecruitmentDetailsModal = ({
                   <Pencil className="w-4 h-4" />
                   <span>Edit</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onDelete?.(applicant)}
-                  disabled={isDeleting}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs sm:text-sm font-semibold transition cursor-pointer disabled:opacity-50"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>Delete</span>
-                </button>
+                {onDelete && (
+                  <button
+                    type="button"
+                    onClick={() => onDelete(applicant)}
+                    disabled={isDeleting}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs sm:text-sm font-semibold transition cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Delete</span>
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-3 gap-2">

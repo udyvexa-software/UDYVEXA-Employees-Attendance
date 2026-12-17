@@ -20,26 +20,16 @@ import { supabase } from "../../../supabaseClient";
 import RecruitmentCard from "./RecruitmentCard";
 import RecruitmentAddModal from "./RecruitmentAddModal";
 import RecruitmentDetailsModal from "./RecruitmentDetailsModal";
+import {
+  upsertRecruitment,
+  removeRecruitment,
+  syncRecruitmentCaches,
+  openApplicantResume,
+  exportRecruitmentsExcel,
+} from "./recruitmentUtils";
 import { getCache, setCache } from "../../../utils/apiCache";
 import { CardGridSkeleton } from "../layout/SkeletonLoader";
 import RefreshingIndicator from "../layout/RefreshingIndicator";
-
-const upsertRecruitment = (list, record) => {
-  if (!record) return list;
-  const recordId = String(record._id || record.id);
-  const exists = list.some((item) => String(item._id || item.id) === recordId);
-  if (exists) {
-    return list.map((item) =>
-      String(item._id || item.id) === recordId ? { ...item, ...record } : item
-    );
-  }
-  return [record, ...list];
-};
-
-const removeRecruitment = (list, id) => {
-  const targetId = String(id);
-  return list.filter((item) => String(item._id || item.id) !== targetId);
-};
 
 const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
   const [filter, setFilter] = useState("All");
@@ -127,6 +117,10 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
             curr && String(curr._id || curr.id) === String(id) ? null : curr
           );
         }
+        syncRecruitmentCaches({
+          record,
+          deletedId: type === "RECRUITMENT_DELETED" ? id : null,
+        });
       })
       .on(
         "postgres_changes",
@@ -134,6 +128,27 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
           event: "*",
           schema: "public",
           table: "recruitments",
+        },
+        () => {
+          fetchRef.current?.({ silent: true });
+        }
+      )
+      .subscribe();
+
+    const securityChannel = supabase.channel("security-realtime", {
+      config: { broadcast: { self: true } },
+    });
+
+    securityChannel
+      .on("broadcast", { event: "ADMIN_EVENT" }, () => {
+        fetchRef.current?.({ silent: true });
+      })
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "admins",
         },
         () => {
           fetchRef.current?.({ silent: true });
@@ -153,6 +168,7 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
 
     return () => {
       supabase.removeChannel(channel);
+      supabase.removeChannel(securityChannel);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
@@ -160,7 +176,7 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
 
   const updateStatus = async (id, newStatus) => {
     try {
-      await axios.put(
+      const res = await axios.put(
         `/recruitments/${id}/status`,
         { status: newStatus },
         authConfig
@@ -172,6 +188,9 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
         setCache(cacheKey, next);
         return next;
       });
+      if (res.data?.record) {
+        syncRecruitmentCaches({ record: res.data.record });
+      }
       if (newStatus === "Accepted" || newStatus === "Placed") triggerConfetti();
     } catch {
       alert("Failed to update status");
@@ -190,6 +209,7 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
         setCache(cacheKey, next);
         return next;
       });
+      syncRecruitmentCaches({ deletedId: targetId });
       setSelectedApplicant((curr) =>
         curr && String(curr._id || curr.id) === String(targetId) ? null : curr
       );
@@ -216,71 +236,9 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
     })();
   };
 
-  const exportExcel = async () => {
-    try {
-      const res = await axios.get("/recruitments/export", {
-        ...authConfig,
-        responseType: "blob",
-      });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", "recruitments.xlsx");
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
-    } catch {
-      alert("Failed to export recruitments");
-    }
-  };
+  const exportExcel = () => exportRecruitmentsExcel(authConfig, filter);
 
-  const viewResume = async (id) => {
-    try {
-      const res = await axios.get(`/recruitments/${id}`, authConfig);
-      const rawData = res.data?.resumeData || "";
-      const resumeName = res.data?.resumeName || "resume.pdf";
-      if (!rawData) {
-        alert("No resume file attached for this applicant.");
-        return;
-      }
-
-      let mimeType = "application/pdf";
-      let base64Str = rawData;
-      const dataUriMatch = String(rawData).match(/^data:([^;]+);base64,(.*)$/s);
-      if (dataUriMatch) {
-        mimeType = dataUriMatch[1];
-        base64Str = dataUriMatch[2];
-      } else if (/\.docx$/i.test(resumeName)) {
-        mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-      } else if (/\.doc$/i.test(resumeName)) {
-        mimeType = "application/msword";
-      }
-
-      const byteCharacters = atob(base64Str);
-      const byteNumbers = new Array(byteCharacters.length);
-      for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: mimeType });
-      const fileURL = URL.createObjectURL(blob);
-
-      if (mimeType === "application/pdf") {
-        window.open(fileURL, "_blank", "noopener,noreferrer");
-      } else {
-        const a = document.createElement("a");
-        a.href = fileURL;
-        a.download = resumeName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
-      setTimeout(() => URL.revokeObjectURL(fileURL), 60000);
-    } catch {
-      alert("Failed to fetch resume");
-    }
-  };
+  const viewResume = (id) => openApplicantResume(id, authConfig);
 
   const filtered =
     filter === "All" ? recruits : recruits.filter((r) => r.status === filter);
@@ -419,6 +377,7 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
               setCache(cacheKey, updated);
               return updated;
             });
+            syncRecruitmentCaches({ record: createdRecord });
           }
           fetchRecruits({ silent: true });
         }}
@@ -431,6 +390,7 @@ const RecruitmentsSection = ({ token, onRecruitmentsSeen }) => {
               setCache(cacheKey, updated);
               return updated;
             });
+            syncRecruitmentCaches({ record: updatedRecord });
           }
           fetchRecruits({ silent: true });
         }}

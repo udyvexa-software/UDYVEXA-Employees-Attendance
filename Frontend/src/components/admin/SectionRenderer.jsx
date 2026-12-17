@@ -10,6 +10,7 @@ const LeaveManagementSection = lazy(() => import("./sections/LeaveManagementSect
 const TasksSection = lazy(() => import("./sections/TasksSection"));
 const PayrollSection = lazy(() => import("./sections/PayrollSection"));
 const RecruitmentsSection = lazy(() => import("./sections/RecruitmentsSection"));
+const PlacedEmployeesSection = lazy(() => import("./sections/PlacedEmployeesSection"));
 const CollaborationsSection = lazy(() => import("./sections/CollaborationsSection"));
 const SecuritySection = lazy(() => import("./sections/SecuritySection"));
 const MouSection = lazy(() => import("./sections/MouSection"));
@@ -21,6 +22,7 @@ const sections = {
   tasks: TasksSection,
   payroll: PayrollSection,
   recruitments: RecruitmentsSection,
+  "placed-employees": PlacedEmployeesSection,
   collaborations: CollaborationsSection,
   security: SecuritySection,
   mouUploads: MouSection,

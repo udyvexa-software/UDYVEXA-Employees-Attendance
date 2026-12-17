@@ -3,6 +3,8 @@ import { supabase } from "../config/supabaseClient.js";
 import { generateExcel } from "../utils/excelExportHelper.js";
 import {
   normalizeDoj,
+  normalizeEmployeeId,
+  extractAdminProfileFields,
   isMissingEmployeeColumnError,
 } from "../utils/adminProfileFields.js";
 import { emitRecruitmentRealtimeEvent } from "../services/realtimeService.js";
@@ -23,7 +25,55 @@ const parseRecruitmentDetails = (rec) => {
   return details;
 };
 
-const formatRecruitmentRecord = (rec) => {
+const buildAdminLookupMap = async () => {
+  const byEmployeeId = new Map();
+  const byEmail = new Map();
+  try {
+    let result = await supabase
+      .from("admins")
+      .select("id, email, name, role, status, department, designation, employee_id, doj, permissions");
+
+    if (isMissingEmployeeColumnError(result.error)) {
+      result = await supabase
+        .from("admins")
+        .select("id, email, name, role, status, department, designation, permissions");
+    }
+
+    if (result.error || !Array.isArray(result.data)) {
+      return { byEmployeeId, byEmail };
+    }
+
+    for (const admin of result.data) {
+      const emailKey = String(admin.email || "").trim().toLowerCase();
+      const { employeeId, doj } = extractAdminProfileFields(admin);
+      const entry = {
+        id: admin.id,
+        email: admin.email || "",
+        name: admin.name || "",
+        role: admin.role || "",
+        status: admin.status || "active",
+        department: admin.department || "",
+        designation: admin.designation || "",
+        employeeId,
+        doj,
+      };
+      if (employeeId) {
+        byEmployeeId.set(employeeId, entry);
+      }
+      if (emailKey) {
+        byEmail.set(emailKey, entry);
+      }
+    }
+  } catch (err) {
+    console.error("Admin lookup enrichment warning:", err.message);
+  }
+  return { byEmployeeId, byEmail };
+};
+
+const formatRecruitmentRecord = (
+  rec,
+  { includeResumeData = true, adminLookup = null } = {}
+) => {
   if (!rec) return null;
   const details = parseRecruitmentDetails(rec);
 
@@ -34,9 +84,18 @@ const formatRecruitmentRecord = (rec) => {
   const experience = details.experience || "Fresher";
   const availability = details.availability || "Immediate";
   const gender = details.gender || "Other";
-  const doj = normalizeDoj(rec.doj ?? details.doj ?? "");
   const resumeName = details.resumeName || "resume.pdf";
   const resumeData = details.resumeData || "";
+  const hasResume = Boolean(resumeData);
+
+  const manualEmployeeId = normalizeEmployeeId(details.employeeId || "");
+  const emailKey = email ? String(email).trim().toLowerCase() : "";
+  const adminMatch =
+    (manualEmployeeId && adminLookup?.byEmployeeId?.get(manualEmployeeId)) ||
+    (emailKey && adminLookup?.byEmail?.get(emailKey)) ||
+    null;
+  const employeeId = adminMatch?.employeeId || manualEmployeeId || "";
+  const doj = normalizeDoj(rec.doj || details.doj || adminMatch?.doj || "");
 
   return {
     _id: rec.id,
@@ -53,27 +112,55 @@ const formatRecruitmentRecord = (rec) => {
     availability,
     gender,
     doj,
+    employeeId,
+    linkedAdminId: adminMatch?.id || null,
+    isOnboarded: Boolean(adminMatch),
+    accountEmail: adminMatch?.email || "",
+    accountName: adminMatch?.name || "",
+    accountStatus: adminMatch?.status || "",
+    accountRole: adminMatch?.role || "",
+    accountDepartment: adminMatch?.department || "",
+    accountDesignation: adminMatch?.designation || "",
     resumeName,
-    resumeData,
+    hasResume,
+    resumeData: includeResumeData ? resumeData : "",
     createdAt: rec.created_at || rec.createdAt,
     updatedAt: rec.updated_at || rec.updatedAt,
   };
 };
 
-// 🧾 Get all recruitments
+const enrichRecruitmentRecords = async (records, { includeResumeData = false } = {}) => {
+  if (!Array.isArray(records) || records.length === 0) return [];
+  const adminLookup = await buildAdminLookupMap();
+  return records.map((rec) =>
+    formatRecruitmentRecord(rec, { includeResumeData, adminLookup })
+  );
+};
+
+// 🧾 Get all recruitments (supports optional ?status=Placed filter)
 export const getRecruitments = async (req, res) => {
   try {
-    const { data, error } = await supabase
+    const statusFilter = typeof req.query?.status === "string" ? req.query.status.trim() : "";
+
+    let query = supabase
       .from("recruitments")
       .select("*")
       .order("created_at", { ascending: false });
+
+    if (statusFilter && statusFilter !== "All") {
+      query = query.eq("status", statusFilter);
+    }
+
+    const { data, error } = await query;
 
     if (error) {
       console.error("Fetch recruitments error:", error.message);
       return res.status(500).json({ message: "Server error", error: error.message });
     }
 
-    const formatted = (data || []).map(formatRecruitmentRecord);
+    const formatted = await enrichRecruitmentRecords(data || [], {
+      includeResumeData: false,
+    });
     res.json({ data: formatted });
   } catch (err) {
     res.status(500).json({ message: "Server error", error: err.message });
@@ -93,7 +180,9 @@ export const getRecruitmentById = async (req, res) => {
       return res.status(404).json({ message: "Recruitment not found" });
     }
 
-    const formatted = formatRecruitmentRecord(recruitment);
+    const [formatted] = await enrichRecruitmentRecords([recruitment], {
+      includeResumeData: true,
+    });
     res.json(formatted);
   } catch (error) {
     res.status(500).json({ message: "Error fetching recruitment", error: error.message });
@@ -115,6 +204,7 @@ const validateAndBuildRecruitmentData = (body = {}, existingDetails = null) => {
     availability,
     experience,
     doj,
+    employeeId,
     resumeName,
     resumeData,
   } = body;
@@ -146,6 +236,10 @@ const validateAndBuildRecruitmentData = (body = {}, existingDetails = null) => {
   }
 
   const cleanDoj = normalizeDoj(doj);
+  const resolvedEmployeeId =
+    employeeId !== undefined
+      ? normalizeEmployeeId(employeeId)
+      : normalizeEmployeeId(existingDetails?.employeeId || "");
   const resolvedResumeName = hasNewResume
     ? String(resumeName || "resume.pdf").slice(0, 180)
     : existingDetails
@@ -161,6 +255,7 @@ const validateAndBuildRecruitmentData = (body = {}, existingDetails = null) => {
     availability: availability || "",
     experience: experience || "",
     doj: cleanDoj,
+    employeeId: resolvedEmployeeId,
     resumeName: resolvedResumeName,
     resumeData: rawResume,
   };
@@ -210,7 +305,9 @@ export const createRecruitment = async (req, res) => {
       return res.status(500).json({ message: "Error creating recruitment", error: error.message });
     }
 
-    const formatted = formatRecruitmentRecord(created);
+    const [formatted] = await enrichRecruitmentRecords([created], {
+      includeResumeData: false,
+    });
     emitRecruitmentRealtimeEvent({
       type: "RECRUITMENT_CREATED",
       record: formatted,
@@ -285,7 +382,9 @@ export const updateRecruitment = async (req, res) => {
       return res.status(404).json({ message: "Recruitment not found" });
     }
 
-    const formatted = formatRecruitmentRecord(updated);
+    const [formatted] = await enrichRecruitmentRecords([updated], {
+      includeResumeData: false,
+    });
     emitRecruitmentRealtimeEvent({
       type: "RECRUITMENT_UPDATED",
       record: formatted,
@@ -322,7 +421,9 @@ export const updateRecruitmentStatus = async (req, res) => {
       return res.status(404).json({ message: "Not found or update failed" });
     }
 
-    const formatted = formatRecruitmentRecord(record);
+    const [formatted] = await enrichRecruitmentRecords([record], {
+      includeResumeData: false,
+    });
     emitRecruitmentRealtimeEvent({
       type: "RECRUITMENT_UPDATED",
       record: formatted,
@@ -367,48 +468,70 @@ export const deleteRecruitment = async (req, res) => {
   }
 };
 
-// 📄 Export recruitments to Excel
+// 📄 Export recruitments to Excel (supports optional ?status=Placed filter)
 export const exportRecruitmentsToExcel = async (req, res) => {
   try {
-    const { data: rawRecruits, error } = await supabase
+    const statusFilter = typeof req.query?.status === "string" ? req.query.status.trim() : "";
+
+    let query = supabase
       .from("recruitments")
       .select("*")
       .order("created_at", { ascending: false });
+
+    if (statusFilter && statusFilter !== "All") {
+      query = query.eq("status", statusFilter);
+    }
+
+    const { data: rawRecruits, error } = await query;
 
     if (error) {
       return res.status(500).json({ message: "Error exporting recruitments", error: error.message });
     }
 
-    const formattedList = (rawRecruits || []).map(formatRecruitmentRecord);
+    const formattedList = await enrichRecruitmentRecords(rawRecruits || [], {
+      includeResumeData: false,
+    });
     const exportData = formattedList.map((rec) => ({
       ID: rec.id,
+      "Employee ID": rec.employeeId || "",
       "Full Name": rec.fullName,
       Position: rec.position,
       Email: rec.email,
+      "Corporate Email": rec.accountEmail || "",
       Mobile: rec.mobile,
       Experience: rec.experience,
       Availability: rec.availability,
       Gender: rec.gender,
       "Date of Joining": rec.doj || "",
+      "Resume File": rec.resumeName || "",
+      Onboarding: rec.isOnboarded ? "Onboarded" : "Pending Onboarding",
       status: rec.status,
       "Applied At": rec.createdAt,
     }));
 
     const headers = [
       "ID",
+      "Employee ID",
       "Full Name",
       "Position",
       "Email",
+      "Corporate Email",
       "Mobile",
       "Experience",
       "Availability",
       "Gender",
       "Date of Joining",
+      "Resume File",
+      "Onboarding",
       "status",
       "Applied At",
     ];
+    const fileSlug =
+      statusFilter && statusFilter !== "All"
+        ? `recruitments_${statusFilter.toLowerCase()}.xlsx`
+        : "recruitments.xlsx";
     const buffer = await generateExcel("Recruitments", headers, exportData);
-    res.setHeader("Content-Disposition", 'attachment; filename="recruitments.xlsx"');
+    res.setHeader("Content-Disposition", `attachment; filename="${fileSlug}"`);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.send(buffer);
   } catch (error) {

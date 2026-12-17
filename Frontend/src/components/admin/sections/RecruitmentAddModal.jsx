@@ -18,6 +18,7 @@ import {
   Clock,
   Sparkles,
   Trash2,
+  BadgeCheck,
 } from "lucide-react";
 
 const POSITION_OPTIONS = [
@@ -62,6 +63,7 @@ const INITIAL_FORM = {
   availability: "",
   experience: "",
   doj: "",
+  employeeId: "",
 };
 
 const KNOWN_POSITION_VALUES = new Set(
@@ -82,6 +84,7 @@ const buildInitialFormState = (applicant) => {
     availability: applicant.availability || "",
     experience: applicant.experience || "",
     doj: applicant.doj || "",
+    employeeId: applicant.employeeId || "",
   };
 };
 
@@ -137,7 +140,9 @@ const RecruitmentAddModal = ({
       setFormData(buildInitialFormState(initialApplicant));
       setResumeFile(null);
       setResumeData("");
-      const hasResume = Boolean(initialApplicant.resumeData);
+      const hasResume = Boolean(
+        initialApplicant.hasResume || initialApplicant.resumeData
+      );
       setHasExistingResume(hasResume);
       setExistingResumeName(hasResume ? initialApplicant.resumeName || "resume.pdf" : "");
     } else {
@@ -271,6 +276,9 @@ const RecruitmentAddModal = ({
         availability: formData.availability,
         experience: formData.experience,
         doj: formData.doj,
+        ...(isEditMode || formData.employeeId.trim()
+          ? { employeeId: formData.employeeId.trim() }
+          : {}),
       };
 
       if (resumeFile && resumeData) {
@@ -683,6 +691,31 @@ const RecruitmentAddModal = ({
                         })}
                       </div>
                     </div>
+
+                    {isEditMode && (
+                      <div>
+                        <label
+                          htmlFor="recruit-employee-id"
+                          className="text-xs font-semibold text-slate-700 block mb-1.5"
+                        >
+                          Employee ID{" "}
+                          <span className="text-[11px] font-normal text-slate-400">
+                            (auto-synced from employee account if onboarded)
+                          </span>
+                        </label>
+                        <div className="relative">
+                          <BadgeCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            id="recruit-employee-id"
+                            type="text"
+                            placeholder="e.g. UDY-042"
+                            value={formData.employeeId}
+                            onChange={handleChange("employeeId")}
+                            className="w-full h-11 pl-10 pr-3.5 text-sm uppercase bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#018ffc]/20 focus:border-[#018ffc] outline-none transition-all"
+                          />
+                        </div>
+                      </div>
+                    )}
 
                     <div>
                       <span className="text-xs font-semibold text-slate-700 block mb-1.5">

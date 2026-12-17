@@ -29,6 +29,11 @@ const AdminDashboard = ({ admin, onLogout, onUpdateAdmin }) => {
         ? admin.permissions["leave-management"] === true
         : admin?.permissions?.attendance === true;
     }
+    if (tabId === "placed-employees") {
+      return admin?.permissions?.["placed-employees"] !== undefined
+        ? admin.permissions["placed-employees"] === true
+        : admin?.permissions?.recruitments === true;
+    }
     return admin?.permissions?.[tabId] === true;
   };
 

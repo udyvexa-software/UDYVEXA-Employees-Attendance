@@ -19,6 +19,7 @@ const SECTION_TITLES = {
   tasks: "Tasks & Standup",
   payroll: "Payroll",
   recruitments: "Recruitments",
+  "placed-employees": "Employees",
   collaborations: "Collaborations",
   security: "Security & Roles",
   mouUploads: "MOU Documents",

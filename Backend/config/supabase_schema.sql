@@ -201,6 +201,8 @@ CREATE TABLE IF NOT EXISTS public.recruitments (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_recruitments_status ON public.recruitments(status);
+
 -- ---------------------------------------------------------
 -- 12. COLLABORATIONS TABLE
 -- ---------------------------------------------------------

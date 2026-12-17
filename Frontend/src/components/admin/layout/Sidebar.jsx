@@ -14,6 +14,7 @@ import {
   FileJson,
   CreditCard,
   UserPlus,
+  UserCheck,
   X,
   CalendarRange,
 } from "lucide-react";
@@ -26,6 +27,7 @@ export const navItems = [
   { id: "tasks", label: "Tasks & Standup", icon: ClipboardList },
   { id: "payroll", label: "Payroll", icon: CreditCard },
   { id: "recruitments", label: "Recruitments", icon: Briefcase },
+  { id: "placed-employees", label: "Employees", icon: UserCheck },
   { id: "collaborations", label: "Collaborations", icon: Users },
   { id: "security", label: "Security & Roles", icon: Shield },
   { id: "mouUploads", label: "MOU Documents", icon: FileUp },
@@ -58,6 +60,11 @@ export default function Sidebar({
           return safePermissions["leave-management"] !== undefined
             ? safePermissions["leave-management"] === true
             : safePermissions.attendance === true;
+        }
+        if (item.id === "placed-employees") {
+          return safePermissions["placed-employees"] !== undefined
+            ? safePermissions["placed-employees"] === true
+            : safePermissions.recruitments === true;
         }
         return safePermissions[item.id] === true;
       });

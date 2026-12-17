@@ -15,6 +15,7 @@ import {
   Trash2,
   Pencil,
   Eye,
+  BadgeCheck,
 } from "lucide-react";
 import {
   RECRUITMENT_STATUS_CONFIG,
@@ -110,11 +111,19 @@ const RecruitmentCard = ({
       <div>
         {/* Row 1: Status & Action Toolbar */}
         <div className="flex items-center justify-between gap-2 pb-3 mb-3.5 border-b border-slate-100">
-          <div
-            className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-full font-medium shrink-0 ${statusMeta.style}`}
-          >
-            <StatusIcon className="w-3 h-3" />
-            {currentStatus}
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <div
+              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs rounded-full font-medium shrink-0 ${statusMeta.style}`}
+            >
+              <StatusIcon className="w-3 h-3" />
+              {currentStatus}
+            </div>
+            {currentStatus === "Placed" && applicant.employeeId && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] rounded-full font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/70 shrink-0">
+                <BadgeCheck className="w-3 h-3" />
+                {applicant.employeeId}
+              </span>
+            )}
           </div>
 
           <div
