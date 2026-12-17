@@ -16,6 +16,7 @@ import {
   Trash2,
   BadgeCheck,
   UserCheck,
+  Building2,
 } from "lucide-react";
 
 import {
@@ -132,6 +133,26 @@ const RecruitmentDetailsModal = ({
           iconColor: "text-slate-600 bg-slate-100",
           fullWidth: true,
         },
+        ...(applicant.isOnboarded &&
+        (applicant.accountRole ||
+          applicant.accountDepartment ||
+          applicant.accountDesignation)
+          ? [
+              {
+                label: "Account Profile",
+                value: [
+                  applicant.accountRole,
+                  applicant.accountDepartment,
+                  applicant.accountDesignation,
+                ]
+                  .filter(Boolean)
+                  .join(" • "),
+                icon: Building2,
+                iconColor: "text-emerald-700 bg-emerald-50",
+                fullWidth: true,
+              },
+            ]
+          : []),
       ]
     : [];
 
