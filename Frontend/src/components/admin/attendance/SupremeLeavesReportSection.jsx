@@ -117,12 +117,14 @@ export default function SupremeLeavesReportSection({ leaves = [], fetchAllLeaves
       const userName = (leave.user?.name || "").toLowerCase();
       const userEmail = (leave.user?.email || "").toLowerCase();
       const reason = (leave.reason || "").toLowerCase();
+      const revokeReason = (leave.revokeReason || "").toLowerCase();
 
       const matchesSearch =
         !searchLower ||
         userName.includes(searchLower) ||
         userEmail.includes(searchLower) ||
-        reason.includes(searchLower);
+        reason.includes(searchLower) ||
+        revokeReason.includes(searchLower);
 
       // Status
       const matchesStatus =
@@ -299,6 +301,7 @@ export default function SupremeLeavesReportSection({ leaves = [], fetchAllLeaves
               <option value="pending">Pending Only</option>
               <option value="approved">Approved</option>
               <option value="rejected">Rejected</option>
+              <option value="revoked">Revoked</option>
             </select>
           </div>
 

@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcrypt";
 import dotenv from "dotenv";
 import { supabase } from "../config/supabaseClient.js";
+import { extractAdminProfileFields } from "../utils/adminProfileFields.js";
 
 dotenv.config();
 
@@ -22,14 +23,18 @@ const getJwtSecret = () => {
 // Helper to format admin response with both _id and id for compatibility
 const formatAdminRecord = (admin) => {
   if (!admin) return null;
+  const { employeeId, doj, hybridEnabled, cleanPermissions } = extractAdminProfileFields(admin);
   return {
     _id: admin.id,
     id: admin.id,
     name: admin.name,
     email: admin.email,
     role: admin.role || "Admin",
+    employeeId,
+    doj,
+    hybridEnabled,
     profilePicture: admin.profile_picture || admin.profilePicture || "",
-    permissions: admin.permissions || {},
+    permissions: cleanPermissions,
     status: admin.status || "active",
     department: admin.department || "",
     designation: admin.designation || "",

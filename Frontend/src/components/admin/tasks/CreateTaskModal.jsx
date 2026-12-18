@@ -7,6 +7,7 @@ import {
   Clock,
   Send,
   Sparkles,
+  Pencil,
   Calendar,
   UserCheck,
   AlertCircle,
@@ -14,6 +15,24 @@ import {
   ArrowRight,
   Flag,
 } from "lucide-react";
+
+const STATUS_OPTIONS = ["Pending", "In Progress", "Completed", "Delayed"];
+
+const formatLocalDateInput = (val) => {
+  if (!val) return "";
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-CA");
+};
+
+const formatLocalTimeInput = (val) => {
+  if (!val) return "";
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return "";
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+};
 
 const PRIORITY_OPTIONS = [
   {
@@ -58,14 +77,20 @@ const CreateTaskModal = ({
   isOpen,
   onClose,
   onTaskCreated,
+  onTaskUpdated,
   loggedInAdminName,
   admin,
+  existingTask = null,
 }) => {
+  const isEditMode = Boolean(existingTask);
+  const isAlreadyDispatched = isEditMode && existingTask?.status !== "SCHEDULED";
+
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [assignedTo, setAssignedTo] = useState(null);
   const [dueDate, setDueDate] = useState("");
   const [priority, setPriority] = useState("Low");
+  const [status, setStatus] = useState("Pending");
   const [deliveryType, setDeliveryType] = useState("immediate");
   const [scheduleDate, setScheduleDate] = useState("");
   const [scheduleTime, setScheduleTime] = useState("");
@@ -125,11 +150,56 @@ const CreateTaskModal = ({
     setAssignedTo(null);
     setDueDate("");
     setPriority("Low");
+    setStatus("Pending");
     setDeliveryType("immediate");
     setScheduleDate("");
     setScheduleTime("");
     setFormError("");
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (existingTask) {
+      const assignedToId = String(
+        existingTask.assignedTo?._id ||
+          existingTask.assignedTo?.id ||
+          (typeof existingTask.assignedTo === "string" ? existingTask.assignedTo : "")
+      ).trim();
+      const assignedToName = existingTask.assignedTo?.name || "";
+
+      setTitle(existingTask.title || "");
+      setDescription(existingTask.description || "");
+      setAssignedTo(
+        assignedToId ? { value: assignedToId, label: assignedToName } : null
+      );
+      setDueDate(formatLocalDateInput(existingTask.dueDate));
+      setPriority(existingTask.priority || "Low");
+      setStatus(
+        existingTask.status && existingTask.status !== "SCHEDULED"
+          ? existingTask.status
+          : "Pending"
+      );
+
+      const initialDelivery =
+        existingTask.status === "SCHEDULED"
+          ? "scheduled"
+          : existingTask.deliveryType || "immediate";
+      setDeliveryType(initialDelivery);
+      setScheduleDate(
+        existingTask.scheduledAt
+          ? formatLocalDateInput(existingTask.scheduledAt)
+          : ""
+      );
+      setScheduleTime(
+        existingTask.scheduledAt
+          ? formatLocalTimeInput(existingTask.scheduledAt)
+          : ""
+      );
+      setFormError("");
+    } else {
+      resetForm();
+    }
+  }, [isOpen, existingTask]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -151,7 +221,7 @@ const CreateTaskModal = ({
       return;
     }
 
-    if (deliveryType === "scheduled") {
+    if (!isAlreadyDispatched && deliveryType === "scheduled") {
       if (!scheduleDate || !scheduleTime) {
         setFormError("Please select both Date and Time for scheduled delivery.");
         return;
@@ -172,28 +242,52 @@ const CreateTaskModal = ({
     setIsCreating(true);
     try {
       const scheduledAtIso =
-        deliveryType === "scheduled"
+        !isAlreadyDispatched && deliveryType === "scheduled"
           ? new Date(`${scheduleDate}T${scheduleTime}`).toISOString()
           : undefined;
-      const newTask = {
+      const taskPayload = {
         title: title.trim(),
         description: description.trim(),
         assignedTo: assignedTo.value,
         dueDate,
         priority,
-        deliveryType,
-        scheduleDate: deliveryType === "scheduled" ? scheduleDate : undefined,
-        scheduleTime: deliveryType === "scheduled" ? scheduleTime : undefined,
+        deliveryType: isAlreadyDispatched ? undefined : deliveryType,
+        scheduleDate:
+          !isAlreadyDispatched && deliveryType === "scheduled"
+            ? scheduleDate
+            : undefined,
+        scheduleTime:
+          !isAlreadyDispatched && deliveryType === "scheduled"
+            ? scheduleTime
+            : undefined,
         scheduledAt: scheduledAtIso,
+        ...(isAlreadyDispatched ? { status } : {}),
       };
 
-      const res = await axios.post("/tasks", newTask);
-      onTaskCreated(res.data);
+      if (isEditMode) {
+        const taskId = existingTask._id || existingTask.id;
+        const res = await axios.put(`/tasks/${taskId}`, taskPayload);
+        const updatedTask = res.data?.task || res.data;
+        if (onTaskUpdated) {
+          onTaskUpdated(updatedTask);
+        }
+      } else {
+        const res = await axios.post("/tasks", taskPayload);
+        if (onTaskCreated) {
+          onTaskCreated(res.data);
+        }
+      }
       resetForm();
       onClose();
     } catch (err) {
-      console.error("Failed to create task", err);
-      setFormError(err.response?.data?.message || "Failed to create task");
+      console.error(
+        isEditMode ? "Failed to update task" : "Failed to create task",
+        err
+      );
+      setFormError(
+        err.response?.data?.message ||
+          (isEditMode ? "Failed to update task" : "Failed to create task")
+      );
     } finally {
       setIsCreating(false);
     }
@@ -233,14 +327,20 @@ const CreateTaskModal = ({
                     transition={{ type: "spring", stiffness: 300, damping: 18 }}
                     className="w-10 h-10 rounded-xl bg-[#1677E8] flex items-center justify-center shadow-md shadow-blue-950/30 shrink-0"
                   >
-                    <Sparkles className="w-5 h-5 text-white" />
+                    {isEditMode ? (
+                      <Pencil className="w-5 h-5 text-white" />
+                    ) : (
+                      <Sparkles className="w-5 h-5 text-white" />
+                    )}
                   </motion.div>
                   <div className="min-w-0">
                     <h2 className="text-base sm:text-lg font-bold tracking-tight text-white">
-                      Create &amp; Dispatch Task
+                      {isEditMode ? "Edit Task" : "Create & Dispatch Task"}
                     </h2>
                     <p className="text-xs text-sky-200/90 mt-0.5 truncate">
-                      Configure deliverable brief, priority tier, and delivery schedule
+                      {isEditMode
+                        ? "Update deliverable brief, assignee, priority, or status"
+                        : "Configure deliverable brief, priority tier, and delivery schedule"}
                     </p>
                   </div>
                 </div>
@@ -404,8 +504,59 @@ const CreateTaskModal = ({
                 </div>
               </div>
 
+              {/* Status Selector (Edit mode for dispatched tasks) */}
+              {isAlreadyDispatched && (
+                <div>
+                  <label
+                    htmlFor="edit-task-status"
+                    className="text-xs font-bold text-[#102B50] uppercase tracking-wider block mb-1.5"
+                  >
+                    Task Status
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {STATUS_OPTIONS.map((opt) => {
+                      const active = status === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setStatus(opt)}
+                          className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                            active
+                              ? "bg-[#EAF3FF] border-[#1677E8] text-[#102B50] shadow-2xs"
+                              : "bg-slate-50/70 border-slate-200 text-slate-600 hover:bg-white hover:border-slate-300"
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Animated Delivery Mode Switcher */}
-              <div className="p-4 bg-[#F8FAFC] rounded-xl border border-slate-200/80 space-y-3">
+              {isAlreadyDispatched ? (
+                <div className="px-4 py-3 bg-[#F8FAFC] rounded-xl border border-slate-200/80 flex items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold text-[#102B50] uppercase tracking-wider block">
+                      Delivery Mode
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      This task has already been dispatched to the assignee.
+                    </span>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200/80 shrink-0">
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {existingTask?.deliveryType === "scheduled"
+                        ? "Scheduled (Sent)"
+                        : "Immediate"}
+                    </span>
+                  </span>
+                </div>
+              ) : (
+                <div className="p-4 bg-[#F8FAFC] rounded-xl border border-slate-200/80 space-y-3">
                 <label className="text-xs font-bold text-[#102B50] block uppercase tracking-wider">
                   Delivery Mode <span className="text-rose-500">*</span>
                 </label>
@@ -518,6 +669,7 @@ const CreateTaskModal = ({
                   )}
                 </AnimatePresence>
               </div>
+              )}
 
               {/* Animated Inline Error Alert */}
               <AnimatePresence>
@@ -567,7 +719,9 @@ const CreateTaskModal = ({
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
                         <span>
-                          {deliveryType === "scheduled"
+                          {isEditMode
+                            ? "Saving..."
+                            : deliveryType === "scheduled"
                             ? "Scheduling..."
                             : "Sending..."}
                         </span>
@@ -575,7 +729,9 @@ const CreateTaskModal = ({
                     ) : (
                       <>
                         <span>
-                          {deliveryType === "scheduled"
+                          {isEditMode
+                            ? "Save Changes"
+                            : deliveryType === "scheduled"
                             ? "Schedule Task"
                             : "Send Task"}
                         </span>

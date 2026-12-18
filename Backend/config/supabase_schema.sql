@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS public.admins (
     phone TEXT DEFAULT '',
     employee_id TEXT DEFAULT '',
     doj TEXT DEFAULT '',
+    hybrid_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -72,6 +73,7 @@ CREATE TABLE IF NOT EXISTS public.attendances (
     name TEXT,
     date TEXT NOT NULL, -- Format: YYYY-MM-DD
     status TEXT NOT NULL DEFAULT 'Present',
+    work_mode TEXT DEFAULT '',
     logs JSONB DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW(),
@@ -80,6 +82,7 @@ CREATE TABLE IF NOT EXISTS public.attendances (
 
 CREATE INDEX IF NOT EXISTS idx_attendances_admin_date ON public.attendances(admin_id, date);
 CREATE INDEX IF NOT EXISTS idx_attendances_date ON public.attendances(date);
+CREATE INDEX IF NOT EXISTS idx_attendances_work_mode ON public.attendances(work_mode);
 
 -- ---------------------------------------------------------
 -- 5. LEAVES TABLE

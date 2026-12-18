@@ -7,10 +7,13 @@ import {
   Clock,
   Coffee,
   FileText,
+  Loader2,
   Plus,
+  RotateCcw,
   Search,
   Tag,
   Upload,
+  X,
 } from "lucide-react";
 import { format } from "date-fns";
 import axios from "../../../axiosConfig";
@@ -56,6 +59,10 @@ export default function EmployeeLeaveReportView({
   const [loadingDocId, setLoadingDocId] = useState(null);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
   const [selectedLeaveForUpload, setSelectedLeaveForUpload] = useState(null);
+  const [revokeTarget, setRevokeTarget] = useState(null);
+  const [revokeReason, setRevokeReason] = useState("");
+  const [revokeError, setRevokeError] = useState("");
+  const [isRevoking, setIsRevoking] = useState(false);
 
   const counts = useMemo(() => {
     return {
@@ -63,6 +70,7 @@ export default function EmployeeLeaveReportView({
       pending: leaves.filter((l) => l.status === "pending").length,
       approved: leaves.filter((l) => l.status === "approved").length,
       rejected: leaves.filter((l) => l.status === "rejected").length,
+      revoked: leaves.filter((l) => l.status === "revoked").length,
     };
   }, [leaves]);
 
@@ -83,6 +91,75 @@ export default function EmployeeLeaveReportView({
   const handleUploadClick = (leaveId) => {
     setSelectedLeaveForUpload(leaveId);
     setIsUploadModalOpen(true);
+  };
+
+  const openRevokeModal = (leave) => {
+    setRevokeTarget(leave);
+    setRevokeReason("");
+    setRevokeError("");
+  };
+
+  const closeRevokeModal = () => {
+    if (isRevoking) return;
+    setRevokeTarget(null);
+    setRevokeReason("");
+    setRevokeError("");
+  };
+
+  const handleConfirmRevoke = async (e) => {
+    if (e) e.preventDefault();
+    if (!revokeTarget || isRevoking) return;
+
+    const leaveId = revokeTarget._id || revokeTarget.id;
+    const isPending = revokeTarget.status === "pending";
+
+    if (!isPending && !revokeReason.trim()) {
+      setRevokeError("Please provide a reason for revoking this leave request.");
+      return;
+    }
+
+    setIsRevoking(true);
+    setRevokeError("");
+    try {
+      if (isPending) {
+        await axios.delete(`/leaves/${leaveId}`);
+        pushToast({
+          title: "Leave Revoked",
+          message: "Your pending leave request has been deleted.",
+          intent: "success",
+        });
+      } else {
+        await axios.post(`/leaves/${leaveId}/revoke`, {
+          revokeReason: revokeReason.trim(),
+        });
+        pushToast({
+          title: "Leave Revoked",
+          message:
+            "Your leave has been revoked and the reason is now visible to the admin.",
+          intent: "success",
+        });
+      }
+
+      setRevokeTarget(null);
+      setRevokeReason("");
+      setRevokeError("");
+      window.dispatchEvent(new CustomEvent("leaveStatusUpdated"));
+      onRefresh?.();
+    } catch (err) {
+      console.error("Failed to revoke leave:", err);
+      const errMsg =
+        err.response?.data?.message ||
+        err.message ||
+        "Failed to revoke leave request.";
+      setRevokeError(errMsg);
+      pushToast({
+        title: "Revoke Failed",
+        message: errMsg,
+        intent: "error",
+      });
+    } finally {
+      setIsRevoking(false);
+    }
   };
 
   const handleViewDocument = async (leave) => {
@@ -205,6 +282,7 @@ export default function EmployeeLeaveReportView({
             { id: "pending", label: "Pending", count: counts.pending },
             { id: "approved", label: "Approved", count: counts.approved },
             { id: "rejected", label: "Rejected", count: counts.rejected },
+            { id: "revoked", label: "Revoked", count: counts.revoked },
           ].map((pill) => (
             <button
               key={pill.id}
@@ -280,6 +358,7 @@ export default function EmployeeLeaveReportView({
                 <th className="px-5 py-3.5">Status</th>
                 <th className="px-5 py-3.5">Reason</th>
                 <th className="px-5 py-3.5 text-right">Document</th>
+                <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -346,12 +425,27 @@ export default function EmployeeLeaveReportView({
                             Rejected
                           </span>
                         )}
+                        {leave.status === "revoked" && (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200/80">
+                            <RotateCcw className="w-3 h-3 text-slate-600" />
+                            Revoked
+                          </span>
+                        )}
                       </td>
                       <td
-                        className="px-5 py-4 text-xs text-slate-700 max-w-[220px] truncate"
-                        title={leave.reason}
+                        className="px-5 py-4 text-xs text-slate-700 max-w-[220px]"
+                        title={
+                          leave.status === "revoked" && leave.revokeReason
+                            ? `${leave.reason} | Revoke reason: ${leave.revokeReason}`
+                            : leave.reason
+                        }
                       >
-                        {leave.reason}
+                        <p className="truncate">{leave.reason}</p>
+                        {leave.status === "revoked" && leave.revokeReason && (
+                          <p className="text-[11px] text-rose-600 font-medium truncate mt-0.5">
+                            Revoked: {leave.revokeReason}
+                          </p>
+                        )}
                       </td>
                       <td className="px-5 py-4 text-right whitespace-nowrap">
                         {hasRealDoc ? (
@@ -403,12 +497,31 @@ export default function EmployeeLeaveReportView({
                           </button>
                         )}
                       </td>
+                      <td className="px-5 py-4 text-right whitespace-nowrap">
+                        {["pending", "approved", "rejected"].includes(leave.status) ? (
+                          <button
+                            type="button"
+                            onClick={() => openRevokeModal(leave)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg transition cursor-pointer border border-rose-200/80"
+                            title={
+                              leave.status === "pending"
+                                ? "Revoke and delete pending leave"
+                                : "Revoke leave with reason"
+                            }
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Revoke</span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-400 font-medium">—</span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })
               ) : (
                 <tr>
-                  <td colSpan="7" className="py-12 text-center text-slate-400">
+                  <td colSpan="8" className="py-12 text-center text-slate-400">
                     <p className="font-bold text-slate-700 text-sm">
                       No matching leave records
                     </p>
@@ -432,6 +545,128 @@ export default function EmployeeLeaveReportView({
           onRefresh?.();
         }}
       />
+
+      {revokeTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={closeRevokeModal}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200/80 w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-r from-[#092344] via-[#102B50] to-[#153969] px-5 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-400/30 flex items-center justify-center text-rose-200">
+                  <RotateCcw className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold">
+                    {revokeTarget.status === "pending"
+                      ? "Revoke Pending Leave"
+                      : "Revoke Leave Request"}
+                  </h3>
+                  <p className="text-[11px] text-sky-200/90 capitalize">
+                    {revokeTarget.leaveType} &bull;{" "}
+                    {formatCalendarDate(revokeTarget.startDate)} →{" "}
+                    {formatCalendarDate(revokeTarget.endDate)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeRevokeModal}
+                disabled={isRevoking}
+                aria-label="Close modal"
+                className="p-1.5 rounded-lg text-sky-200 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmRevoke} className="p-5 space-y-4">
+              {revokeTarget.status === "pending" ? (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200/80 text-xs text-amber-900 leading-relaxed">
+                  This leave request is still <strong>Pending</strong>. Revoking
+                  it will permanently delete the request from the database and
+                  remove it from Super Admin review.
+                </div>
+              ) : (
+                <>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 leading-relaxed">
+                    This leave has already been{" "}
+                    <strong className="capitalize text-slate-800">
+                      {revokeTarget.status}
+                    </strong>
+                    . Please submit a reason for revoking it — this reason will
+                    be visible to the Super Admin.
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="leave-revoke-reason"
+                      className="block text-xs font-bold text-[#102B50] uppercase tracking-wider mb-1.5"
+                    >
+                      Revoke Reason <span className="text-rose-500">*</span>
+                    </label>
+                    <textarea
+                      id="leave-revoke-reason"
+                      rows={3}
+                      value={revokeReason}
+                      onChange={(e) => {
+                        setRevokeReason(e.target.value);
+                        if (revokeError) setRevokeError("");
+                      }}
+                      placeholder="Explain why you want to revoke this approved/rejected leave..."
+                      className="w-full px-3.5 py-2.5 text-sm bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#1677E8]/20 focus:border-[#1677E8] outline-none resize-none text-slate-800 placeholder:text-slate-400"
+                      required
+                    />
+                  </div>
+                </>
+              )}
+
+              {revokeError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{revokeError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={closeRevokeModal}
+                  disabled={isRevoking}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isRevoking}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {isRevoking ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Revoking...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RotateCcw className="w-4 h-4" />
+                      <span>
+                        {revokeTarget.status === "pending"
+                          ? "Confirm Delete"
+                          : "Submit Revoke"}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

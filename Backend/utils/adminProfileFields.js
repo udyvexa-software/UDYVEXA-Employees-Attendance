@@ -29,8 +29,24 @@ export const extractAdminProfileFields = (admin) => {
       admin?.employee_id ?? admin?.employeeId ?? meta.employeeId ?? ""
     ),
     doj: normalizeDoj(admin?.doj ?? meta.doj ?? ""),
+    hybridEnabled: Boolean(
+      admin?.hybrid_enabled ?? admin?.hybridEnabled ?? meta.hybridEnabled ?? false
+    ),
     cleanPermissions: stripProfileMeta(admin?.permissions),
   };
+};
+
+export const attachProfileMeta = (permissions, { employeeId, doj, hybridEnabled } = {}) => {
+  const cleaned = stripProfileMeta(permissions);
+  const meta = {};
+  if (employeeId) meta.employeeId = normalizeEmployeeId(employeeId);
+  if (doj) meta.doj = normalizeDoj(doj);
+  if (typeof hybridEnabled === "boolean" && hybridEnabled) meta.hybridEnabled = true;
+
+  if (Object.keys(meta).length > 0) {
+    cleaned.__profile = meta;
+  }
+  return cleaned;
 };
 
 export const isMissingEmployeeColumnError = (error) => {
@@ -40,6 +56,6 @@ export const isMissingEmployeeColumnError = (error) => {
   return (
     code === "42703" ||
     code === "PGRST204" ||
-    /employee_id|\bdoj\b/i.test(msg)
+    /employee_id|\bdoj\b|hybrid_enabled/i.test(msg)
   );
 };

@@ -19,6 +19,8 @@ import {
   ArrowRight,
   Loader2,
   X,
+  Building2,
+  Home,
 } from "lucide-react";
 import ClockIST from "./ClockIST";
 import AttendanceCalendar, {
@@ -127,6 +129,9 @@ export default function NormalView({
   const [userLeaves, setUserLeaves] = useState([]);
   const [cooldownActive, setCooldownActive] = useState(false);
   const [cooldownTimer, setCooldownTimer] = useState(0); // in seconds
+  const isHybrid = Boolean(admin?.hybridEnabled);
+  const [selectedWorkMode, setSelectedWorkMode] = useState(null);
+  const [workModeModalOpen, setWorkModeModalOpen] = useState(false);
   const { pushToast } = useToast();
 
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
@@ -140,6 +145,8 @@ export default function NormalView({
         setSelectedDateKey((prev) => (prev === todayKey ? nextKey : prev));
         setCooldownActive(false);
         setCooldownTimer(0);
+        setSelectedWorkMode(null);
+        setWorkModeModalOpen(false);
         onRefresh?.();
       }
     };
@@ -202,6 +209,10 @@ export default function NormalView({
 
   const hasIn = Boolean(clockInLog);
   const hasOut = Boolean(clockOutLog);
+  const todayWorkMode = useMemo(() => {
+    const logWithMode = todayLogs.find((l) => l.type === "IN" && l.workMode);
+    return logWithMode?.workMode || (isTodayRecord ? safeToday?.workMode : null) || null;
+  }, [todayLogs, isTodayRecord, safeToday]);
 
   const showConfetti = (type) => {
     const colors = {
@@ -218,16 +229,25 @@ export default function NormalView({
   };
 
   const doMark = useCallback(
-    async (type, reason = "") => {
+    async (type, reason = "", explicitWorkMode = null) => {
+      const activeWorkMode =
+        type === "IN" ? explicitWorkMode || selectedWorkMode : todayWorkMode;
+
       setActionError("");
       setLoading(true);
       try {
-        const res = await onMark(type, reason);
+        const res = await onMark(type, reason, activeWorkMode);
         if (res?.ok) {
+          const modeSuffix =
+            activeWorkMode === "WFH"
+              ? " (Work from Home)"
+              : activeWorkMode === "WFO"
+              ? " (Work from Office)"
+              : "";
           const messages = {
             IN: {
               title: "Punched IN 👋",
-              message: "You've punched in. Have a productive day!",
+              message: `You've punched in${modeSuffix}. Have a productive day!`,
             },
             OUT: {
               title: "Punched OUT 🌙",
@@ -243,6 +263,7 @@ export default function NormalView({
           });
           showConfetti(type);
           if (type === "IN") {
+            setWorkModeModalOpen(false);
             setCooldownActive(true);
             setCooldownTimer(Math.round(getCooldownDuration() / 1000));
           } else if (type === "OUT") {
@@ -250,8 +271,10 @@ export default function NormalView({
             setCooldownActive(false);
             setCooldownTimer(0);
           }
+        } else if (res?.requireWorkMode) {
+          setWorkModeModalOpen(true);
         } else if (res?.requireReason) {
-          setPending({ type });
+          setPending({ type, workMode: activeWorkMode });
           setModalOpen(true);
         } else {
           const msg = res?.message || "Something went wrong";
@@ -274,18 +297,26 @@ export default function NormalView({
         setLoading(false);
       }
     },
-    [onMark, pushToast]
+    [onMark, pushToast, selectedWorkMode, todayWorkMode]
   );
 
   const mainButtonAction = () => {
-    if (!hasIn) doMark("IN");
-    else if (!hasOut) doMark("OUT");
-    else
+    if (!hasIn) {
+      if (isHybrid && !selectedWorkMode) {
+        setActionError("");
+        setWorkModeModalOpen(true);
+        return;
+      }
+      doMark("IN", "", selectedWorkMode);
+    } else if (!hasOut) {
+      doMark("OUT", "", todayWorkMode);
+    } else {
       pushToast({
         title: "Attendance Completed",
         message: "Completed for today",
         intent: "info",
       });
+    }
   };
 
   const isOnLeaveToday = isTodayRecord && safeToday?.status === "Leave";
@@ -317,6 +348,8 @@ export default function NormalView({
     let lateDays = 0;
     let absentDays = 0;
     let totalHours = 0;
+    let wfoDays = 0;
+    let wfhDays = 0;
 
     for (let day = 1; day <= daysInMonth; day++) {
       const key = `${year}-${pad(month + 1)}-${pad(day)}`;
@@ -329,6 +362,10 @@ export default function NormalView({
       if (status === "Present") presentDays++;
       else if (status === "Late") lateDays++;
       else if (status === "Absent") absentDays++;
+
+      const inLogMode = logs.find((l) => l.type === "IN" && l.workMode)?.workMode;
+      if (inLogMode === "WFO") wfoDays++;
+      else if (inLogMode === "WFH") wfhDays++;
 
       if (logs.length > 0) {
         const dayCalc = calculateSummary({ logs, flags: [] });
@@ -352,6 +389,8 @@ export default function NormalView({
       presentDays,
       lateDays,
       absentDays,
+      wfoDays,
+      wfhDays,
       totalHoursFormatted: formatTotalHours(totalHours),
       contextLabel,
     };
@@ -490,9 +529,29 @@ export default function NormalView({
                 <WorkdayIcon className={`w-4 h-4 ${workdayStatus.iconClass}`} />
               </div>
               <div className="min-w-0">
-                <p className="text-base font-bold text-white leading-tight truncate">
-                  {workdayStatus.label}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-base font-bold text-white leading-tight truncate">
+                    {workdayStatus.label}
+                  </p>
+                  {todayWorkMode && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        todayWorkMode === "WFH"
+                          ? "bg-purple-500/25 text-purple-100 border-purple-300/40"
+                          : "bg-emerald-500/25 text-emerald-100 border-emerald-300/40"
+                      }`}
+                    >
+                      {todayWorkMode === "WFH" ? (
+                        <Home className="w-3 h-3" />
+                      ) : (
+                        <Building2 className="w-3 h-3" />
+                      )}
+                      <span>
+                        {todayWorkMode === "WFH" ? "Work from Home" : "Work from Office"}
+                      </span>
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-300 truncate mt-0.5">
                   {workdayStatus.detail}
                 </p>
@@ -500,8 +559,46 @@ export default function NormalView({
             </div>
           </div>
 
-          {/* ZONE 3 (RIGHT): Compact Live Timer + Punch CTA */}
+          {/* ZONE 3 (RIGHT): Hybrid Selector + Compact Live Timer + Punch CTA */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+            {isHybrid && !hasIn && !isOnLeaveToday && (
+              <div
+                className="flex items-center gap-1.5 bg-white/10 border border-white/20 rounded-xl p-1 backdrop-blur-xs"
+                role="group"
+                aria-label="Select today's work mode"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedWorkMode("WFO");
+                    setActionError("");
+                  }}
+                  className={`px-2.5 py-2 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                    selectedWorkMode === "WFO"
+                      ? "bg-emerald-500 text-white shadow-sm"
+                      : "text-sky-100 hover:bg-white/10"
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Office</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedWorkMode("WFH");
+                    setActionError("");
+                  }}
+                  className={`px-2.5 py-2 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                    selectedWorkMode === "WFH"
+                      ? "bg-purple-500 text-white shadow-sm"
+                      : "text-sky-100 hover:bg-white/10"
+                  }`}
+                >
+                  <Home className="w-3.5 h-3.5" />
+                  <span>Home</span>
+                </button>
+              </div>
+            )}
             <div className="h-11 px-3 py-1.5 min-w-[136px] bg-white/10 border border-white/15 rounded-lg backdrop-blur-xs flex flex-col justify-center">
               <div className="flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -564,7 +661,11 @@ export default function NormalView({
         <AnalyticsCard
           label="Present Days"
           value={monthlySummary.presentDays}
-          context={monthlySummary.contextLabel}
+          context={
+            isHybrid || monthlySummary.wfhDays > 0
+              ? `${monthlySummary.wfoDays} Office • ${monthlySummary.wfhDays} Home`
+              : monthlySummary.contextLabel
+          }
           icon={CheckCircle2}
           iconWrap="bg-emerald-500 text-white"
           barColors={["bg-emerald-200", "bg-emerald-300", "bg-emerald-400", "bg-emerald-500"]}
@@ -693,6 +794,22 @@ export default function NormalView({
                                 ? "Punched OUT"
                                 : "Leave Recorded"}
                             </p>
+                            {log.workMode && (
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                                  log.workMode === "WFH"
+                                    ? "bg-purple-50 text-purple-700 border-purple-200/80"
+                                    : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                                }`}
+                              >
+                                {log.workMode === "WFH" ? (
+                                  <Home className="w-2.5 h-2.5" />
+                                ) : (
+                                  <Building2 className="w-2.5 h-2.5" />
+                                )}
+                                <span>{log.workMode}</span>
+                              </span>
+                            )}
                             {log.reason && (
                               <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#EAF3FF] text-[#102B50] font-medium">
                                 {log.reason}
@@ -849,13 +966,26 @@ export default function NormalView({
                           )}
                         </span>
                         <div className="min-w-0">
-                          <p className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
-                            {log.type === "IN"
-                              ? "Punched IN"
-                              : log.type === "OUT"
-                              ? "Punched OUT"
-                              : "Leave"}
-                          </p>
+                          <div className="flex items-center gap-2">
+                            <p className="text-xs sm:text-sm font-semibold text-slate-800 truncate">
+                              {log.type === "IN"
+                                ? "Punched IN"
+                                : log.type === "OUT"
+                                ? "Punched OUT"
+                                : "Leave"}
+                            </p>
+                            {log.workMode && (
+                              <span
+                                className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                                  log.workMode === "WFH"
+                                    ? "bg-purple-50 text-purple-700 border-purple-200/80"
+                                    : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                                }`}
+                              >
+                                {log.workMode}
+                              </span>
+                            )}
+                          </div>
                           {log.reason && (
                             <p className="text-[11px] text-slate-500 truncate">
                               {log.reason}
@@ -886,6 +1016,92 @@ export default function NormalView({
 
       {/* Existing Modals Preserved */}
       <AnimatePresence>
+        {workModeModalOpen && !hasIn && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+            onClick={() => {
+              if (!loading) setWorkModeModalOpen(false);
+            }}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0, y: 10 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 10 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl border border-slate-200/80 shadow-2xl w-full max-w-md overflow-hidden"
+            >
+              <div className="bg-gradient-to-r from-[#092344] via-[#102B50] to-[#153969] px-5 py-4 text-white flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold">Select Today&apos;s Work Mode</h3>
+                  <p className="text-xs text-sky-200/90 mt-0.5">
+                    Required for Hybrid employees before punching IN
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWorkModeModalOpen(false)}
+                  disabled={loading}
+                  aria-label="Close work mode selection"
+                  className="p-1.5 rounded-lg text-sky-200 hover:text-white hover:bg-white/10 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={async () => {
+                    setSelectedWorkMode("WFO");
+                    await doMark("IN", "", "WFO");
+                  }}
+                  className="w-full p-4 rounded-xl border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/50 transition flex items-center gap-3.5 text-left cursor-pointer group"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 group-hover:bg-emerald-600 group-hover:text-white transition">
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-slate-900">
+                      Work from Office (WFO)
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      I am working from the company office today
+                    </p>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-600 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={async () => {
+                    setSelectedWorkMode("WFH");
+                    await doMark("IN", "", "WFH");
+                  }}
+                  className="w-full p-4 rounded-xl border border-slate-200 hover:border-purple-400 hover:bg-purple-50/50 transition flex items-center gap-3.5 text-left cursor-pointer group"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center shrink-0 group-hover:bg-purple-600 group-hover:text-white transition">
+                    <Home className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-slate-900">
+                      Work from Home (WFH)
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      I am working remotely from home today
+                    </p>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-purple-600 shrink-0" />
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+
         {modalOpen && pending && (
           <ReasonModal
             type={pending.type}
@@ -895,7 +1111,7 @@ export default function NormalView({
             }}
             onSubmit={async (reason) => {
               setModalOpen(false);
-              await doMark(pending.type, reason);
+              await doMark(pending.type, reason, pending.workMode || selectedWorkMode);
               setPending(null);
             }}
           />

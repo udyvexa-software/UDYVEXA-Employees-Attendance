@@ -14,6 +14,7 @@ import {
   User,
   CheckCircle2,
   XCircle,
+  RotateCcw,
 } from "lucide-react";
 import axios from "../../../axiosConfig";
 import { useToast } from "./Toast";
@@ -110,6 +111,7 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
   const isApproved = leave.status === "approved";
   const isPending = leave.status === "pending";
   const isRejected = leave.status === "rejected";
+  const isRevoked = leave.status === "revoked";
 
   return (
     <>
@@ -195,6 +197,22 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
               Rejected
             </span>
           )}
+          {isRevoked && (
+            <div className="inline-flex flex-col items-start gap-0.5">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300/80 shadow-2xs capitalize">
+                <RotateCcw className="w-3.5 h-3.5 text-slate-600" />
+                Revoked{leave.revokedFrom ? ` (${leave.revokedFrom})` : ""}
+              </span>
+              {leave.revokeReason && (
+                <span
+                  className="text-[11px] text-rose-600 font-medium max-w-[190px] truncate"
+                  title={`Revoke reason: ${leave.revokeReason}`}
+                >
+                  Reason: {leave.revokeReason}
+                </span>
+              )}
+            </div>
+          )}
         </td>
 
         {/* Actions & Chevron Details */}
@@ -272,6 +290,33 @@ export default function LeaveLogRow({ leave, onUpdateStatus }) {
                       {leave.comment || "No reviewer comments attached."}
                     </p>
                   </div>
+
+                  {/* Employee Revoke Reason Card (for revoked approved/rejected leaves) */}
+                  {(isRevoked || leave.revokeReason) && (
+                    <div className="md:col-span-2 bg-rose-50/60 p-4 rounded-2xl border border-rose-200/80 shadow-2xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <div className="flex items-center gap-2 text-xs font-bold text-rose-700 uppercase tracking-wide">
+                          <RotateCcw className="w-4 h-4 text-rose-600" />
+                          <span>Employee Revoke Reason</span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] font-semibold text-rose-600">
+                          {leave.revokedFrom && (
+                            <span className="px-2 py-0.5 rounded-full bg-white border border-rose-200 capitalize">
+                              Previously {leave.revokedFrom}
+                            </span>
+                          )}
+                          {leave.revokedAt && (
+                            <span className="text-slate-500 font-medium">
+                              Revoked on {formatCalendarDate(leave.revokedAt)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-sm text-slate-800 leading-relaxed font-medium">
+                        {leave.revokeReason || "No revoke reason provided."}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Supporting Document Banner */}
                   <div className="md:col-span-2 bg-white p-4 rounded-2xl border border-slate-200/70 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">

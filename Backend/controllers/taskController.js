@@ -1,6 +1,29 @@
 import { supabase } from "../config/supabaseClient.js";
 import { createNotificationHelper } from "./notificationController.js";
-import { emitTaskRealtimeEvent } from "../services/realtimeService.js";
+import { emitTaskRealtimeEvent, sendRealtimeUserEvent } from "../services/realtimeService.js";
+
+const parseTaskDescription = (rawDescription) => {
+  let text = rawDescription || "";
+  let deliveryType = "immediate";
+  let scheduledAt = null;
+  let sentAt = null;
+
+  if (typeof rawDescription === "string" && rawDescription.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(rawDescription);
+      if (parsed && typeof parsed === "object") {
+        text = parsed.text !== undefined ? parsed.text : rawDescription;
+        deliveryType = parsed.deliveryType || "immediate";
+        scheduledAt = parsed.scheduledAt || null;
+        sentAt = parsed.sentAt || null;
+      }
+    } catch {
+      // Fallback to original text if JSON parse fails
+    }
+  }
+
+  return { text, deliveryType, scheduledAt, sentAt };
+};
 
 export const formatTaskRecord = async (tasks) => {
   if (!Array.isArray(tasks) || tasks.length === 0) return [];
@@ -45,24 +68,12 @@ export const formatTaskRecord = async (tasks) => {
     const commentsList = formattedRequests.map((r) => r.message).filter(Boolean);
     const latestComment = commentsList.length > 0 ? commentsList[commentsList.length - 1] : "";
 
-    let parsedDescription = t.description || "";
-    let deliveryType = "immediate";
-    let scheduledAt = null;
-    let sentAt = null;
-
-    if (typeof t.description === "string" && t.description.trim().startsWith("{")) {
-      try {
-        const parsed = JSON.parse(t.description);
-        if (parsed && typeof parsed === "object") {
-          parsedDescription = parsed.text !== undefined ? parsed.text : t.description;
-          deliveryType = parsed.deliveryType || "immediate";
-          scheduledAt = parsed.scheduledAt || null;
-          sentAt = parsed.sentAt || null;
-        }
-      } catch {
-        // Fallback to original text if JSON parse fails
-      }
-    }
+    const {
+      text: parsedDescription,
+      deliveryType,
+      scheduledAt,
+      sentAt,
+    } = parseTaskDescription(t.description);
 
     return {
       _id: t.id,
@@ -221,6 +232,7 @@ export const getTasks = async (req, res) => {
 };
 
 const ALLOWED_TASK_STATUSES = ["Pending", "In Progress", "Completed", "Delayed"];
+const ALLOWED_PRIORITIES = ["Low", "Medium", "High"];
 
 const isTaskParticipant = (task, userId, role) => {
   if (role === "Supreme") return true;
@@ -229,6 +241,170 @@ const isTaskParticipant = (task, userId, role) => {
     String(task.assigned_to) === String(userId) ||
     String(task.assigned_by) === String(userId)
   );
+};
+
+export const updateTask = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const {
+      title,
+      description,
+      assignedTo,
+      dueDate,
+      priority,
+      status,
+      deliveryType,
+      scheduleDate,
+      scheduleTime,
+      scheduledAt,
+    } = req.body || {};
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const userRole = req.admin?.role;
+
+    if (userRole !== "Supreme") {
+      return res.status(403).json({ message: "Forbidden: Only Super Admin can edit tasks" });
+    }
+
+    const { data: existingTask, error: fetchErr } = await supabase
+      .from("tasks")
+      .select("*")
+      .eq("id", id)
+      .single();
+
+    if (fetchErr || !existingTask) {
+      return res.status(404).json({ message: "Task not found" });
+    }
+
+    if (!title || !String(title).trim()) {
+      return res.status(400).json({ message: "Task title is required" });
+    }
+    if (!assignedTo) {
+      return res.status(400).json({ message: "Assigned To user is required" });
+    }
+    if (!dueDate || isNaN(new Date(dueDate).getTime())) {
+      return res.status(400).json({ message: "Valid due date is required" });
+    }
+
+    const nextPriority = priority || existingTask.priority || "Low";
+    if (!ALLOWED_PRIORITIES.includes(nextPriority)) {
+      return res.status(400).json({ message: "Invalid priority value" });
+    }
+
+    const existingMeta = parseTaskDescription(existingTask.description);
+    const wasScheduled = existingTask.status === "SCHEDULED";
+
+    let nextStatus = existingTask.status;
+    let nextIsNew = existingTask.is_new;
+    let nextDeliveryType = existingMeta.deliveryType || "immediate";
+    let nextScheduledAt = existingMeta.scheduledAt || null;
+    let nextSentAt = existingMeta.sentAt || existingTask.created_at || new Date().toISOString();
+
+    if (wasScheduled) {
+      const requestedDelivery = deliveryType || existingMeta.deliveryType || "scheduled";
+      if (requestedDelivery === "scheduled") {
+        let calculatedScheduledAt = existingMeta.scheduledAt || null;
+        if (scheduledAt) {
+          calculatedScheduledAt = new Date(scheduledAt).toISOString();
+        } else if (scheduleDate && scheduleTime) {
+          calculatedScheduledAt = new Date(`${scheduleDate}T${scheduleTime}`).toISOString();
+        }
+
+        const scheduledTimeMs = calculatedScheduledAt ? new Date(calculatedScheduledAt).getTime() : NaN;
+        if (isNaN(scheduledTimeMs)) {
+          return res.status(400).json({ message: "Schedule Date and Schedule Time are required for scheduled tasks" });
+        }
+        if (scheduledTimeMs <= Date.now()) {
+          return res.status(400).json({ message: "Scheduled date and time must be in the future" });
+        }
+
+        nextDeliveryType = "scheduled";
+        nextScheduledAt = calculatedScheduledAt;
+        nextSentAt = null;
+        nextStatus = "SCHEDULED";
+        nextIsNew = false;
+      } else {
+        nextDeliveryType = "immediate";
+        nextScheduledAt = null;
+        nextSentAt = new Date().toISOString();
+        nextStatus = status && ALLOWED_TASK_STATUSES.includes(status) ? status : "Pending";
+        nextIsNew = true;
+      }
+    } else if (status) {
+      if (!ALLOWED_TASK_STATUSES.includes(status)) {
+        return res.status(400).json({ message: "Invalid task status" });
+      }
+      nextStatus = status;
+    }
+
+    const updatedDescriptionObj = {
+      text: description !== undefined ? String(description).trim() : existingMeta.text,
+      deliveryType: nextDeliveryType,
+      scheduledAt: nextScheduledAt,
+      sentAt: nextSentAt,
+    };
+
+    const nowIso = new Date().toISOString();
+    const { data: updated, error } = await supabase
+      .from("tasks")
+      .update({
+        title: String(title).trim(),
+        description: JSON.stringify(updatedDescriptionObj),
+        assigned_to: assignedTo,
+        due_date: new Date(dueDate).toISOString(),
+        priority: nextPriority,
+        status: nextStatus,
+        is_new: nextIsNew,
+        updated_at: nowIso,
+      })
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (error || !updated) {
+      return res.status(500).json({ message: "Task update failed", error: error?.message });
+    }
+
+    const assigneeChanged = String(existingTask.assigned_to) !== String(updated.assigned_to);
+    if (nextStatus !== "SCHEDULED" && String(currentUserId) !== String(updated.assigned_to)) {
+      try {
+        await createNotificationHelper({
+          title: assigneeChanged
+            ? `New Task Assigned: ${updated.title}`
+            : `Task Updated: ${updated.title}`,
+          message: assigneeChanged
+            ? `You have been assigned a task: ${updated.title}`
+            : `Task "${updated.title}" has been updated by Super Admin.`,
+          type: "task_assigned",
+          sender: currentUserId,
+          recipient: updated.assigned_to,
+          targetTab: "tasks",
+          targetId: updated.id,
+        });
+      } catch (notifErr) {
+        console.error("Task update notification error:", notifErr);
+      }
+    }
+
+    const [populated] = await formatTaskRecord([updated]);
+
+    if (assigneeChanged && existingTask.assigned_to) {
+      await sendRealtimeUserEvent(existingTask.assigned_to, "TASK_EVENT", {
+        type: "TASK_DELETED",
+        task: { id: existingTask.id, _id: existingTask.id },
+        timestamp: nowIso,
+      });
+    }
+
+    await emitTaskRealtimeEvent({
+      type: nextStatus === "SCHEDULED" ? "TASK_SCHEDULED" : "TASK_UPDATED",
+      task: populated,
+    });
+
+    res.json({ message: "Task updated successfully", task: populated });
+  } catch (err) {
+    console.error("Update task error:", err);
+    res.status(500).json({ message: "Server error", error: err.message });
+  }
 };
 
 export const updateTaskStatus = async (req, res) => {

@@ -44,6 +44,31 @@ const LATE_IN_HOURS = 9;
 const LATE_IN_MINUTES = 5;
 const EARLY_OUT_HOURS = 18;
 const EARLY_OUT_MINUTES = 0;
+const ALLOWED_WORK_MODES = ["WFO", "WFH"];
+
+const normalizeWorkMode = (val) => {
+  const upper = String(val || "").trim().toUpperCase();
+  return ALLOWED_WORK_MODES.includes(upper) ? upper : null;
+};
+
+const extractDayWorkMode = (logs = []) => {
+  const list = Array.isArray(logs) ? logs : [];
+  const inLog = list.find((l) => l.type === "IN" && l.workMode);
+  if (inLog?.workMode) return normalizeWorkMode(inLog.workMode);
+  const anyLog = list.find((l) => l.workMode);
+  return anyLog?.workMode ? normalizeWorkMode(anyLog.workMode) : null;
+};
+
+const resolveRecordWorkMode = (record) =>
+  normalizeWorkMode(record?.work_mode ?? record?.workMode) ||
+  extractDayWorkMode(record?.logs);
+
+const isMissingWorkModeColumnError = (error) => {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "");
+  return code === "42703" || code === "PGRST204" || /work_mode/i.test(msg);
+};
 
 const isTimeBefore = (date, targetHours, targetMinutes) => {
   const { hours, minutes } = getISTComponents(date);
@@ -55,13 +80,14 @@ const isTimeBefore = (date, targetHours, targetMinutes) => {
 ------------------------------------------------------------------- */
 export const markAttendance = async (req, res) => {
   try {
-    const { type, reason } = req.body;
+    const { type, reason, workMode } = req.body || {};
 
     if (!["IN", "OUT", "LEAVE"].includes(type))
       return res.status(400).json({ message: "Invalid type" });
 
     const adminId = req.admin?.id || req.admin?._id;
     if (!adminId) return res.status(401).json({ message: "Unauthorized" });
+    const isHybrid = Boolean(req.admin?.hybridEnabled);
 
     const now = new Date();
     const date = getISTDateString(now);
@@ -92,6 +118,24 @@ export const markAttendance = async (req, res) => {
 
     if (logs.some((l) => l.type === type))
       return res.status(400).json({ message: `Already clocked ${type}` });
+
+    let resolvedWorkMode = null;
+    if (type === "IN") {
+      if (isHybrid) {
+        const normalizedMode = normalizeWorkMode(workMode);
+        if (!normalizedMode) {
+          return res.status(400).json({
+            requireWorkMode: true,
+            message: "Please select Work from Office (WFO) or Work from Home (WFH) before punching IN.",
+          });
+        }
+        resolvedWorkMode = normalizedMode;
+      } else {
+        resolvedWorkMode = "WFO";
+      }
+    } else if (type === "OUT") {
+      resolvedWorkMode = extractDayWorkMode(logs) || (isHybrid ? normalizeWorkMode(workMode) : "WFO") || "WFO";
+    }
 
     // Late IN from 09:05 IST ⇒ require reason
     if (type === "IN") {
@@ -128,40 +172,77 @@ export const markAttendance = async (req, res) => {
       currentStatus = "Leave";
     }
 
-    logs.push({ type, timestamp: now.toISOString(), reason: reason || "" });
+    logs.push({
+      type,
+      timestamp: now.toISOString(),
+      reason: reason || "",
+      ...(resolvedWorkMode ? { workMode: resolvedWorkMode } : {}),
+    });
+
+    const nextWorkMode =
+      resolvedWorkMode ||
+      resolveRecordWorkMode(record) ||
+      "";
 
     let updatedRecord;
     if (record) {
-      const { data: updated, error: updateErr } = await supabase
+      const updatePayload = {
+        logs,
+        status: currentStatus,
+        work_mode: nextWorkMode,
+        name: req.admin?.name || record.name,
+        updated_at: now.toISOString(),
+      };
+      let { data: updated, error: updateErr } = await supabase
         .from("attendances")
-        .update({
-          logs,
-          status: currentStatus,
-          name: req.admin?.name || record.name,
-          updated_at: now.toISOString(),
-        })
+        .update(updatePayload)
         .eq("id", record.id)
         .select()
         .single();
 
+      if (isMissingWorkModeColumnError(updateErr)) {
+        const fallbackPayload = { ...updatePayload };
+        delete fallbackPayload.work_mode;
+        const retry = await supabase
+          .from("attendances")
+          .update(fallbackPayload)
+          .eq("id", record.id)
+          .select()
+          .single();
+        updated = retry.data;
+        updateErr = retry.error;
+      }
+
       if (updateErr) throw updateErr;
       updatedRecord = updated;
     } else {
-      const { data: inserted, error: insertErr } = await supabase
+      const insertPayload = {
+        admin_id: adminId,
+        name: req.admin?.name || "Admin",
+        date,
+        status: currentStatus,
+        work_mode: nextWorkMode,
+        logs,
+        created_at: now.toISOString(),
+        updated_at: now.toISOString(),
+      };
+      let { data: inserted, error: insertErr } = await supabase
         .from("attendances")
-        .insert([
-          {
-            admin_id: adminId,
-            name: req.admin?.name || "Admin",
-            date,
-            status: currentStatus,
-            logs,
-            created_at: now.toISOString(),
-            updated_at: now.toISOString(),
-          },
-        ])
+        .insert([insertPayload])
         .select()
         .single();
+
+      if (isMissingWorkModeColumnError(insertErr)) {
+        const fallbackPayload = { ...insertPayload };
+        delete fallbackPayload.work_mode;
+        const retry = await supabase
+          .from("attendances")
+          .insert([fallbackPayload])
+          .select()
+          .single();
+        inserted = retry.data;
+        insertErr = retry.error;
+      }
 
       if (insertErr) throw insertErr;
       updatedRecord = inserted;
@@ -182,6 +263,7 @@ export const markAttendance = async (req, res) => {
         name: updatedRecord.name,
         date: updatedRecord.date,
         status: updatedRecord.status,
+        workMode: resolveRecordWorkMode(updatedRecord),
         logs: updatedRecord.logs,
       },
     });
@@ -227,6 +309,7 @@ export const getMyAttendance = async (req, res) => {
           type: l.type,
           timestamp: l.timestamp,
           reason: l.reason,
+          workMode: l.workMode ? normalizeWorkMode(l.workMode) : null,
         });
       }
       if (recentLogs.length >= 100) break;
@@ -244,6 +327,7 @@ export const getMyAttendance = async (req, res) => {
               name: todayDoc.name,
               date: todayDoc.date,
               status: todayDoc.status,
+              workMode: resolveRecordWorkMode(todayDoc),
               logs: todayDoc.logs,
             }
           : null,
@@ -267,40 +351,77 @@ export const getReport = async (req, res) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const { adminId, month, page = 1, limit = 10 } = req.query;
+    const { adminId, month, page = 1, limit = 10, workMode } = req.query;
     if (!month || !/^\d{4}-\d{2}$/.test(String(month)))
       return res.status(400).json({ message: "Valid month required (YYYY-MM)" });
 
+    const workModeFilter = normalizeWorkMode(workMode);
     const PAGE_SIZE = Math.max(1, Number(limit) || 10);
     const currentPage = Math.max(1, Number(page) || 1);
     const from = (currentPage - 1) * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
 
-    let query = supabase
-      .from("attendances")
-      .select("*, admin:admins(id, name, email)", { count: "exact" });
-    query = query.like("date", `${month}%`);
+    let docs = [];
+    let total = 0;
 
-    if (adminId && adminId !== "all") {
-      query = query.eq("admin_id", adminId);
+    if (workModeFilter) {
+      let filteredQuery = supabase
+        .from("attendances")
+        .select("*, admin:admins(id, name, email)")
+        .like("date", `${month}%`);
+      if (adminId && adminId !== "all") {
+        filteredQuery = filteredQuery.eq("admin_id", adminId);
+      }
+      const { data: allMatchingDocs, error } = await filteredQuery
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+
+      const matching = (allMatchingDocs || []).filter(
+        (d) => resolveRecordWorkMode(d) === workModeFilter
+      );
+      total = matching.length;
+      docs = matching.slice(from, to + 1);
+    } else {
+      let query = supabase
+        .from("attendances")
+        .select("*, admin:admins(id, name, email)", { count: "exact" });
+      query = query.like("date", `${month}%`);
+
+      if (adminId && adminId !== "all") {
+        query = query.eq("admin_id", adminId);
+      }
+
+      const { data: pagedDocs, count, error } = await query
+        .order("date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .range(from, to);
+
+      if (error) throw error;
+      docs = pagedDocs || [];
+      total = typeof count === "number" ? count : docs.length;
     }
-
-    const { data: docs, count: total, error } = await query
-      .order("date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .range(from, to);
-
-    if (error) throw error;
 
     // Fetch full-month status/logs for accurate summary counts across all pages
     let summaryQuery = supabase
       .from("attendances")
-      .select("status, logs")
+      .select("date, status, work_mode, logs")
       .like("date", `${month}%`);
     if (adminId && adminId !== "all") {
       summaryQuery = summaryQuery.eq("admin_id", adminId);
     }
-    const { data: summaryDocs } = await summaryQuery;
+    let { data: summaryDocs, error: summaryErr } = await summaryQuery;
+    if (isMissingWorkModeColumnError(summaryErr)) {
+      let fallbackSummaryQuery = supabase
+        .from("attendances")
+        .select("date, status, logs")
+        .like("date", `${month}%`);
+      if (adminId && adminId !== "all") {
+        fallbackSummaryQuery = fallbackSummaryQuery.eq("admin_id", adminId);
+      }
+      const retrySummary = await fallbackSummaryQuery;
+      summaryDocs = retrySummary.data;
+    }
 
     // Fetch missing admin names if Supabase relation didn't return admin object
     const missingAdminIds = Array.from(
@@ -360,6 +481,11 @@ export const getReport = async (req, res) => {
     let earlyCount = 0;
     let leaveCount = 0;
     let absentCount = 0;
+    let wfoCount = 0;
+    let wfhCount = 0;
+    let todayWfoCount = 0;
+    let todayWfhCount = 0;
+    const todayDateStr = getISTDateString(new Date());
 
     (summaryDocs || []).forEach((d) => {
       const { flags } = computeFlags(d);
@@ -368,6 +494,15 @@ export const getReport = async (req, res) => {
       else presentCount++;
       if (flags.includes("Late")) lateCount++;
       if (flags.includes("Early")) earlyCount++;
+
+      const mode = resolveRecordWorkMode(d);
+      if (mode === "WFO") {
+        wfoCount++;
+        if (d.date === todayDateStr) todayWfoCount++;
+      } else if (mode === "WFH") {
+        wfhCount++;
+        if (d.date === todayDateStr) todayWfhCount++;
+      }
     });
 
     const rows = (docs || []).map((d) => {
@@ -390,6 +525,7 @@ export const getReport = async (req, res) => {
         name: employeeName,
         date: d.date,
         status: d.status || (flags.includes("Leave") ? "Leave" : "Present"),
+        workMode: resolveRecordWorkMode(d),
         logs,
         flags,
       };
@@ -409,7 +545,17 @@ export const getReport = async (req, res) => {
           hasNextPage: currentPage < totalPages,
           hasPrevPage: currentPage > 1,
         },
-        summary: { presentCount, lateCount, earlyCount, leaveCount, absentCount },
+        summary: {
+          presentCount,
+          lateCount,
+          earlyCount,
+          leaveCount,
+          absentCount,
+          wfoCount,
+          wfhCount,
+          todayWfoCount,
+          todayWfhCount,
+        },
       },
     });
   } catch (err) {
@@ -497,6 +643,7 @@ export const getAllAttendance = async (req, res) => {
         name: employeeName,
         date: d.date,
         status: d.status,
+        workMode: resolveRecordWorkMode(d),
         logs: dayLogs,
         flags: [...new Set(flags)],
       };
@@ -579,6 +726,7 @@ export const exportAttendanceData = async (req, res) => {
         name: employeeName,
         date: d.date,
         status: d.status,
+        workMode: resolveRecordWorkMode(d),
         logs: dayLogs,
         flags: [...new Set(flags)],
       };
@@ -670,6 +818,7 @@ export const exportFullMonth = async (req, res) => {
         name: employeeName,
         date: d.date,
         status: d.status,
+        workMode: resolveRecordWorkMode(d),
         logs: dayLogs,
         flags: [...new Set(flags)],
       };

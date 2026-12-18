@@ -132,6 +132,7 @@ const TasksSection = ({
   const [, setUserIdToNameMap] = useState(() => initialCache?.userIdToNameMap || {});
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState(null);
   const [isRequestModalOpen, setIsRequestModalOpen] = useState(false);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -499,14 +500,16 @@ const TasksSection = ({
   };
 
   const handleTaskUpdated = (updatedTask) => {
+    if (!updatedTask) return;
+    const updatedId = String(updatedTask._id || updatedTask.id);
     setTasks((prevTasks) =>
       prevTasks.map((task) =>
-        task._id === updatedTask._id ? updatedTask : task
+        String(task._id || task.id) === updatedId ? { ...task, ...updatedTask } : task
       )
     );
     setCreatedTasks((prevTasks) =>
       prevTasks.map((task) =>
-        task._id === updatedTask._id ? updatedTask : task
+        String(task._id || task.id) === updatedId ? { ...task, ...updatedTask } : task
       )
     );
     if (isDetailsModalOpen && setSelectedTask) {
@@ -550,6 +553,11 @@ const TasksSection = ({
         String(update._id || update.id) === targetId ? { ...update, ...editedUpdate } : update
       )
     );
+  };
+
+  const openEditTaskModal = (task) => {
+    setEditingTask(task);
+    setIsCreateModalOpen(true);
   };
 
   const openEditUpdateModal = (update) => {
@@ -785,7 +793,10 @@ const TasksSection = ({
   const assignTaskViewNode = (
     <div>
       <button
-        onClick={() => setIsCreateModalOpen(true)}
+        onClick={() => {
+          setEditingTask(null);
+          setIsCreateModalOpen(true);
+        }}
         className="w-full md:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white px-5 py-2.5 rounded-full shadow-sm shadow-blue-500/25 transition-all mb-6 cursor-pointer font-semibold text-sm"
       >
         <Plus size={18} />
@@ -863,6 +874,8 @@ const TasksSection = ({
               const assignerName = typeof task.assignedBy === "object" ? task.assignedBy.name : (task.assignedBy || "Supreme Admin");
               const commentText = task.latestComment || (task.requests && task.requests.length > 0 ? task.requests[task.requests.length - 1]?.message : "No comments");
 
+              const canEdit = isSupremeAdmin;
+
               const canDelete =
                 role === "Supreme" ||
                 role === "Manager" ||
@@ -939,6 +952,15 @@ const TasksSection = ({
                           </span>
                         )}
                       </button>
+                      {canEdit && (
+                        <button
+                          onClick={() => openEditTaskModal(task)}
+                          className="text-slate-500 hover:text-[#018ffc] p-1 transition-colors cursor-pointer"
+                          title="Edit Task"
+                        >
+                          <Pencil size={18} />
+                        </button>
+                      )}
                       {canDelete && (
                         <button
                           onClick={() => handleDeleteTask(task)}
@@ -966,10 +988,15 @@ const TasksSection = ({
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
         <CreateTaskModal
           isOpen={isCreateModalOpen}
-          onClose={() => setIsCreateModalOpen(false)}
+          onClose={() => {
+            setIsCreateModalOpen(false);
+            setEditingTask(null);
+          }}
           onTaskCreated={handleTaskCreated}
+          onTaskUpdated={handleTaskUpdated}
           loggedInAdminName={admin.name}
           admin={admin}
+          existingTask={editingTask}
         />
         <TaskDetailsModal
           isOpen={isDetailsModalOpen}
@@ -1264,10 +1291,15 @@ const TasksSection = ({
         />
         <CreateTaskModal
           isOpen={isCreateModalOpen}
-          onClose={() => setIsCreateModalOpen(false)}
+          onClose={() => {
+            setIsCreateModalOpen(false);
+            setEditingTask(null);
+          }}
           onTaskCreated={handleTaskCreated}
+          onTaskUpdated={handleTaskUpdated}
           loggedInAdminName={admin.name}
           admin={admin}
+          existingTask={editingTask}
         />
         <TaskDetailsModal
           isOpen={isDetailsModalOpen}

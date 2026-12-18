@@ -37,6 +37,7 @@ const EditAdminModal = ({
       role: admin.role || "",
       employeeId: admin.employeeId || "",
       doj: admin.doj || "",
+      hybridEnabled: Boolean(admin.hybridEnabled),
       permissions: completePermissions,
     };
   });
@@ -68,6 +69,7 @@ const EditAdminModal = ({
           role: form.role,
           employeeId: form.employeeId.trim().toUpperCase(),
           doj: form.doj,
+          hybridEnabled: Boolean(form.hybridEnabled),
           permissions: form.permissions,
         },
         token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
@@ -184,6 +186,37 @@ const EditAdminModal = ({
                   className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
                 />
               </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-sky-50/70 border border-sky-200/80">
+              <div>
+                <p className="text-xs font-bold text-slate-800">
+                  Hybrid Work Mode Access
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Employee must choose Work from Office or Work from Home daily on Punch IN
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Toggle Hybrid Work Mode Access"
+                onClick={() =>
+                  setForm((prev) => ({
+                    ...prev,
+                    hybridEnabled: !prev.hybridEnabled,
+                  }))
+                }
+                className={`w-11 h-6 rounded-full relative transition-colors shrink-0 cursor-pointer ${
+                  form.hybridEnabled ? "bg-[#018ffc]" : "bg-slate-300"
+                }`}
+              >
+                <motion.div
+                  layout
+                  className="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-xs"
+                  animate={{ x: form.hybridEnabled ? 20 : 0 }}
+                  transition={{ type: "spring", stiffness: 400 }}
+                />
+              </button>
             </div>
 
             <div>

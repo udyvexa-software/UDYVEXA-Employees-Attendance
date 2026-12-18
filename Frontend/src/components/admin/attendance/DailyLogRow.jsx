@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { ChevronDown, Eye } from "lucide-react";
+import { ChevronDown, Eye, Building2, Home } from "lucide-react";
 import { calculateSummary } from "./calculateSummary";
 import { safeDate } from "./normalizeTimestamp";
 import StatusBadge from "./StatusBadge";
@@ -8,6 +8,11 @@ export default function DailyLogRow({ dailyLog, isAllStaff, staffList = [] }) {
   const [isOpen, setIsOpen] = useState(false);
 
   const summary = useMemo(() => calculateSummary(dailyLog), [dailyLog]);
+  const dayWorkMode = useMemo(() => {
+    if (dailyLog?.workMode) return dailyLog.workMode;
+    const list = Array.isArray(dailyLog?.logs) ? dailyLog.logs : [];
+    return list.find((l) => l.type === "IN" && l.workMode)?.workMode || null;
+  }, [dailyLog]);
 
   const staffName = useMemo(() => {
     if (!dailyLog) return "Staff Member";
@@ -68,6 +73,27 @@ export default function DailyLogRow({ dailyLog, isAllStaff, staffList = [] }) {
         <td className="p-4">
           <StatusBadge status={summary.status} />
         </td>
+        <td className="p-4 whitespace-nowrap">
+          {dayWorkMode === "WFH" ? (
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200/80"
+              title="Work from Home"
+            >
+              <Home className="w-3 h-3" />
+              <span>WFH</span>
+            </span>
+          ) : dayWorkMode === "WFO" ? (
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80"
+              title="Work from Office"
+            >
+              <Building2 className="w-3 h-3" />
+              <span>WFO</span>
+            </span>
+          ) : (
+            <span className="text-xs text-slate-400">—</span>
+          )}
+        </td>
         <td className="p-4 text-slate-600 font-mono text-xs">
           {summary.clockIn ?
             summary.clockIn.toLocaleTimeString("en-IN", {
@@ -102,7 +128,7 @@ export default function DailyLogRow({ dailyLog, isAllStaff, staffList = [] }) {
 
       {isOpen && (
         <tr className="bg-slate-50">
-          <td colSpan={isAllStaff ? 7 : 6} className="p-4">
+          <td colSpan={isAllStaff ? 8 : 7} className="p-4">
             <div className="space-y-3">
               {(Array.isArray(dailyLog.logs) ? [...dailyLog.logs] : [])
                 .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
@@ -112,12 +138,25 @@ export default function DailyLogRow({ dailyLog, isAllStaff, staffList = [] }) {
                     className="flex flex-col gap-1 p-3 border rounded-lg bg-white shadow-sm"
                   >
                     <div className="flex justify-between text-sm">
-                      <span
-                        className={`font-semibold ${
-                          log.type === "IN" ? "text-green-600" : "text-red-600"
-                        }`}
-                      >
-                        {log.type}
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className={`font-semibold ${
+                            log.type === "IN" ? "text-green-600" : "text-red-600"
+                          }`}
+                        >
+                          {log.type}
+                        </span>
+                        {log.workMode && (
+                          <span
+                            className={`text-[11px] px-2 py-0.5 rounded-full font-semibold border ${
+                              log.workMode === "WFH"
+                                ? "bg-purple-50 text-purple-700 border-purple-200"
+                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            }`}
+                          >
+                            {log.workMode === "WFH" ? "Work from Home" : "Work from Office"}
+                          </span>
+                        )}
                       </span>
                       <span className="text-slate-600">
                         {safeDate(log.timestamp)?.toLocaleString("en-IN", {

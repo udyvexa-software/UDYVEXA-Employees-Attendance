@@ -11,6 +11,8 @@ import {
   XCircle,
   CalendarDays,
   Sparkles,
+  Building2,
+  Home,
 } from "lucide-react";
 
 import StatusBadge from "./StatusBadge";
@@ -69,6 +71,7 @@ export default function SupremeView({
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
+  const [workModeFilter, setWorkModeFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
@@ -86,9 +89,15 @@ export default function SupremeView({
   // Fetch report with page and 10 records per page limit
   useEffect(() => {
     if (month) {
-      fetchReport(selected === "all" ? "" : selected, month, currentPage, 10);
+      fetchReport(
+        selected === "all" ? "" : selected,
+        month,
+        currentPage,
+        10,
+        workModeFilter
+      );
     }
-  }, [selected, month, currentPage, fetchReport]);
+  }, [selected, month, currentPage, workModeFilter, fetchReport]);
 
   const handleStaffChange = (option) => {
     const val = option ? option.value : "all";
@@ -175,6 +184,10 @@ export default function SupremeView({
       presentToday,
       onLeaveCount,
       absentCount,
+      wfoCount: summary.wfoCount || 0,
+      wfhCount: summary.wfhCount || 0,
+      todayWfoCount: summary.todayWfoCount || 0,
+      todayWfhCount: summary.todayWfhCount || 0,
     };
   }, [report.logs, report.summary, totalRecords, staffList, pendingLeavesCount, leaves]);
 
@@ -286,9 +299,10 @@ export default function SupremeView({
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-slate-500">Present Logs</p>
                 <p className="text-2xl font-black text-slate-900">{kpiStats.presentToday}</p>
-                <p className="text-[11px] font-semibold text-emerald-600 flex items-center gap-0.5">
-                  <span>↑ 2%</span>
-                  <span className="text-slate-400 font-normal">verified today</span>
+                <p className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1.5">
+                  <span>{kpiStats.wfoCount} WFO</span>
+                  <span className="text-slate-300">•</span>
+                  <span className="text-purple-600">{kpiStats.wfhCount} WFH</span>
                 </p>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0 border border-emerald-100 shadow-2xs">
@@ -353,6 +367,28 @@ export default function SupremeView({
                   className="bg-transparent outline-none ml-2 text-xs sm:text-sm text-slate-700 font-medium cursor-pointer w-full"
                 />
               </div>
+
+              {/* Work Mode Filter */}
+              <div className="flex items-center bg-slate-50/70 hover:bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200 w-full sm:w-auto transition-all shadow-2xs">
+                {workModeFilter === "WFH" ? (
+                  <Home className="w-4 h-4 text-purple-600 shrink-0" />
+                ) : (
+                  <Building2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                )}
+                <select
+                  value={workModeFilter}
+                  onChange={(e) => {
+                    setWorkModeFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  aria-label="Filter by work mode"
+                  className="bg-transparent outline-none ml-2 text-xs sm:text-sm text-slate-700 font-medium cursor-pointer"
+                >
+                  <option value="all">All Work Modes</option>
+                  <option value="WFO">Work from Office (WFO)</option>
+                  <option value="WFH">Work from Home (WFH)</option>
+                </select>
+              </div>
             </div>
 
             {/* Export Full Action Pill (Image 2 style) */}
@@ -380,6 +416,16 @@ export default function SupremeView({
                   Attendance Records
                 </h3>
               </div>
+              <div className="flex items-center gap-2 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>Today Office: {kpiStats.todayWfoCount}</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200/80">
+                  <Home className="w-3.5 h-3.5" />
+                  <span>Today WFH: {kpiStats.todayWfhCount}</span>
+                </span>
+              </div>
             </div>
 
             {/* Table or Calendar View */}
@@ -392,6 +438,7 @@ export default function SupremeView({
                     )}
                     <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Date</th>
                     <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Status</th>
+                    <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Work Mode</th>
                     <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Clock In</th>
                     <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Clock Out</th>
                     <th className="p-4 text-left font-semibold text-xs uppercase tracking-wider">Total Hours</th>
@@ -402,9 +449,9 @@ export default function SupremeView({
                   <AnimatePresence>
                     {loading && sortedLogs.length === 0 ? (
                       <tr>
-                        <td colSpan={selected === "all" ? 7 : 6} className="p-6">
+                        <td colSpan={selected === "all" ? 8 : 7} className="p-6">
                           <TableSkeleton
-                            columns={selected === "all" ? 7 : 6}
+                            columns={selected === "all" ? 8 : 7}
                             rows={5}
                             showHeader={false}
                           />
@@ -422,7 +469,7 @@ export default function SupremeView({
                     ) : (
                       <tr>
                         <td
-                          colSpan={selected === "all" ? 7 : 6}
+                          colSpan={selected === "all" ? 8 : 7}
                           className="p-12 text-center text-slate-400"
                         >
                           <CalendarDays className="w-10 h-10 mx-auto mb-2 opacity-30 text-slate-400" />

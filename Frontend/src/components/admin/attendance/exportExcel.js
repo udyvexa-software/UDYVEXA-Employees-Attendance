@@ -56,6 +56,8 @@ export default async function exportFullExcel({
         role: getRole(sid),
         totalDays: 0,
         present: 0,
+        wfoDays: 0,
+        wfhDays: 0,
         leave: 0,
         late: 0,
         early: 0,
@@ -70,6 +72,7 @@ export default async function exportFullExcel({
 
     const inLogs = day.logs.filter((l) => l.type === "IN").sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
     const outLogs = day.logs.filter((l) => l.type === "OUT").sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    const dayWorkMode = day.workMode || inLogs[0]?.workMode || null;
 
     if (sum.status === 'Leave') {
         summaryMap[sid].leave++;
@@ -77,6 +80,8 @@ export default async function exportFullExcel({
         summaryMap[sid].absent++;
     } else { // Present
         summaryMap[sid].present++;
+        if (dayWorkMode === "WFO") summaryMap[sid].wfoDays++;
+        else if (dayWorkMode === "WFH") summaryMap[sid].wfhDays++;
 
         const firstInTimestamp = inLogs.length > 0 ? new Date(inLogs[0].timestamp) : null;
         const lastOutTimestamp = outLogs.length > 0 ? new Date(outLogs[outLogs.length - 1].timestamp) : null;
@@ -107,6 +112,8 @@ export default async function exportFullExcel({
       Role: s.role,
       "Total Days": s.totalDays,
       Present: s.present,
+      "WFO Days": s.wfoDays,
+      "WFH Days": s.wfhDays,
       Leave: s.leave,
       Late: s.late,
       Early: s.early,
@@ -127,6 +134,8 @@ export default async function exportFullExcel({
       { A: `Month: ${month}` },
       { A: `Working Days: ${s.totalDays}` },
       { A: `Present: ${s.present}` },
+      { A: `Work from Office (WFO): ${s.wfoDays}` },
+      { A: `Work from Home (WFH): ${s.wfhDays}` },
       { A: `Leave: ${s.leave}` },
       { A: `Late Login: ${s.late}` },
       { A: `Early Logout: ${s.early}` },
@@ -168,11 +177,18 @@ export default async function exportFullExcel({
       const lateInReason = isLate ? (inLogs[0].reason || '--') : '--';
       const earlyOutReason = isEarly ? (outLogs[outLogs.length - 1].reason || '--') : '--';
       const sid = typeof day.adminId === "string" ? day.adminId : day.adminId?._id || day.adminId?.id || day.admin_id;
+      const dayWorkMode = day.workMode || inLogs[0]?.workMode || "";
       return {
         Name: getStaffName(day),
         Role: getRole(sid),
         Date: day.date,
         Status: sum.status,
+        "Work Mode":
+          dayWorkMode === "WFH"
+            ? "Work from Home (WFH)"
+            : dayWorkMode === "WFO"
+            ? "Work from Office (WFO)"
+            : "—",
         IN:
           sum.clockIn ?
             sum.clockIn.toLocaleTimeString("en-IN", {

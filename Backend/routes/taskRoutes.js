@@ -2,6 +2,7 @@ import express from "express";
 import {
   createTask,
   getTasks,
+  updateTask,
   updateTaskStatus,
   addTaskRequest,
   deleteTask,
@@ -43,6 +44,8 @@ router.put("/:taskId/messages/read", markTaskNotificationsAsRead);
 router.post("/:id/requests/mark-read", markTaskNotificationsAsRead);
 router.put("/:id/requests/mark-read", markTaskNotificationsAsRead);
 
+router.put("/:id", updateTask);
+router.patch("/:id", updateTask);
 router.put("/:id/status", updateTaskStatus);
 router.delete("/:id", deleteTask);
 router.post("/:id/requests", addTaskRequest);

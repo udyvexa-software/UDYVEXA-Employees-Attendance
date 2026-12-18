@@ -23,6 +23,30 @@ export const toCalendarDateString = (dateVal) => {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 };
 
+const parseLeaveCommentMetadata = (rawComment) => {
+  if (typeof rawComment === "string" && rawComment.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(rawComment);
+      if (parsed && typeof parsed === "object" && "revokeReason" in parsed) {
+        return {
+          adminComment: parsed.adminComment || "",
+          revokeReason: parsed.revokeReason || "",
+          revokedFrom: parsed.revokedFrom || "",
+          revokedAt: parsed.revokedAt || null,
+        };
+      }
+    } catch {
+      // Fallback to plain comment text if JSON parse fails
+    }
+  }
+  return {
+    adminComment: rawComment || "",
+    revokeReason: "",
+    revokedFrom: "",
+    revokedAt: null,
+  };
+};
+
 const formatLeaveRecord = (leave) => {
   if (!leave) return null;
   const rawDoc = leave.document_url || leave.documentUrl || "";
@@ -31,6 +55,8 @@ const formatLeaveRecord = (leave) => {
 
   const cleanStartDate = toCalendarDateString(leave.start_date || leave.startDate);
   const cleanEndDate = toCalendarDateString(leave.end_date || leave.endDate) || cleanStartDate;
+  const { adminComment, revokeReason, revokedFrom, revokedAt } =
+    parseLeaveCommentMetadata(leave.comment);
 
   return {
     _id: leave.id,
@@ -50,7 +76,10 @@ const formatLeaveRecord = (leave) => {
     startDate: cleanStartDate,
     endDate: cleanEndDate,
     reason: leave.reason,
-    comment: leave.comment || "",
+    comment: adminComment,
+    revokeReason,
+    revokedFrom,
+    revokedAt,
     status: leave.status,
     documentUrl: rawDoc,
     hasDocument: Boolean(rawDoc && !isPlaceholder),
@@ -703,5 +732,193 @@ export const streamLeaveDocument = async (req, res) => {
     return res
       .status(500)
       .send(`Failed to load document from Cloudinary: ${error.message || "Unknown error"}`);
+  }
+};
+
+// @desc    Delete a pending leave request (employee revoke before decision)
+// @route   DELETE /api/leaves/:id
+// @access  Private
+export const deletePendingLeave = async (req, res) => {
+  const leaveId = req.params.id;
+  const userId = req.admin?.id || req.admin?._id;
+
+  if (!userId) {
+    return res.status(401).json({ message: "User not authenticated" });
+  }
+
+  try {
+    const { data: existingLeave, error: fetchErr } = await supabase
+      .from("leaves")
+      .select("*")
+      .eq("id", leaveId)
+      .single();
+
+    if (fetchErr || !existingLeave) {
+      return res.status(404).json({ message: "Leave request not found" });
+    }
+
+    if (String(existingLeave.user_id) !== String(userId)) {
+      return res.status(403).json({
+        message: "Forbidden: You can only revoke your own leave requests.",
+      });
+    }
+
+    if (existingLeave.status !== "pending") {
+      return res.status(400).json({
+        message:
+          "Only pending leave requests can be deleted directly. Approved or rejected leaves require a revoke reason.",
+      });
+    }
+
+    const { error: deleteErr } = await supabase
+      .from("leaves")
+      .delete()
+      .eq("id", leaveId)
+      .eq("user_id", userId);
+
+    if (deleteErr) {
+      throw deleteErr;
+    }
+
+    if (existingLeave.document_url && isCloudinaryReference(existingLeave.document_url)) {
+      try {
+        await deleteCloudinaryDocument(existingLeave.document_url);
+      } catch (docErr) {
+        console.error("Failed to delete Cloudinary leave document:", docErr);
+      }
+    }
+
+    try {
+      await supabase
+        .from("notifications")
+        .delete()
+        .eq("target_id", String(leaveId))
+        .eq("type", "leave_request");
+    } catch (notifErr) {
+      console.error("Failed to clean up leave notifications:", notifErr);
+    }
+
+    const formattedDeleted = formatLeaveRecord(existingLeave);
+    await emitLeaveRealtimeEvent({ type: "LEAVE_DELETED", leave: formattedDeleted });
+
+    return res.status(200).json({
+      message: "Pending leave request revoked and deleted.",
+      id: leaveId,
+    });
+  } catch (error) {
+    console.error("Error in deletePendingLeave:", error);
+    return res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
+// @desc    Revoke an approved or rejected leave request with a mandatory reason
+// @route   POST /api/leaves/:id/revoke
+// @access  Private
+export const revokeDecidedLeave = async (req, res) => {
+  const leaveId = req.params.id;
+  const userId = req.admin?.id || req.admin?._id;
+  const rawReason = req.body?.revokeReason ?? req.body?.reason ?? "";
+  const cleanReason = String(rawReason).trim();
+
+  if (!userId) {
+    return res.status(401).json({ message: "User not authenticated" });
+  }
+
+  if (!cleanReason) {
+    return res.status(400).json({
+      message: "A revoke reason is required for approved or rejected leave requests.",
+    });
+  }
+
+  try {
+    const { data: existingLeave, error: fetchErr } = await supabase
+      .from("leaves")
+      .select("*")
+      .eq("id", leaveId)
+      .single();
+
+    if (fetchErr || !existingLeave) {
+      return res.status(404).json({ message: "Leave request not found" });
+    }
+
+    if (String(existingLeave.user_id) !== String(userId)) {
+      return res.status(403).json({
+        message: "Forbidden: You can only revoke your own leave requests.",
+      });
+    }
+
+    if (!["approved", "rejected"].includes(existingLeave.status)) {
+      return res.status(400).json({
+        message:
+          existingLeave.status === "revoked"
+            ? "This leave request has already been revoked."
+            : "Only approved or rejected leave requests can be revoked with a reason.",
+      });
+    }
+
+    const { adminComment } = parseLeaveCommentMetadata(existingLeave.comment);
+    const nowIso = new Date().toISOString();
+    const commentPayload = JSON.stringify({
+      adminComment,
+      revokeReason: cleanReason,
+      revokedFrom: existingLeave.status,
+      revokedAt: nowIso,
+    });
+
+    const { data: updated, error: updateErr } = await supabase
+      .from("leaves")
+      .update({
+        status: "revoked",
+        comment: commentPayload,
+        updated_at: nowIso,
+      })
+      .eq("id", leaveId)
+      .eq("user_id", userId)
+      .select("*, user:admins(id, name, email)")
+      .single();
+
+    if (updateErr || !updated) {
+      return res.status(500).json({
+        message: "Failed to revoke leave request",
+        error: updateErr?.message,
+      });
+    }
+
+    try {
+      const applicantName = req.admin?.name || updated.user?.name || "An employee";
+      const startStr = toCalendarDateString(updated.start_date);
+      const endStr = toCalendarDateString(updated.end_date) || startStr;
+      const priorStatusLabel = existingLeave.status;
+
+      const { data: approvers } = await supabase
+        .from("admins")
+        .select("id, name, role")
+        .or("role.eq.Supreme,role.ilike.%HR%,role.ilike.%Manager%");
+
+      if (Array.isArray(approvers)) {
+        for (const approver of approvers) {
+          if (String(approver.id) === String(userId)) continue;
+          await createNotificationHelper({
+            title: `Leave Revoked: ${applicantName}`,
+            message: `${applicantName} revoked their ${priorStatusLabel} ${updated.leave_type} leave (${startStr} to ${endStr}). Reason: ${cleanReason}`,
+            type: "leave_revoked",
+            sender: userId,
+            recipient: approver.id,
+            targetTab: "leave-management",
+            targetId: updated.id,
+          });
+        }
+      }
+    } catch (notifErr) {
+      console.error("Error sending leave revocation notifications:", notifErr);
+    }
+
+    const formattedUpdated = formatLeaveRecord(updated);
+    await emitLeaveRealtimeEvent({ type: "LEAVE_UPDATED", leave: formattedUpdated });
+
+    return res.status(200).json(formattedUpdated);
+  } catch (error) {
+    console.error("Error in revokeDecidedLeave:", error);
+    return res.status(500).json({ message: "Server error", error: error.message });
   }
 };

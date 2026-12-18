@@ -62,14 +62,19 @@ export default function useAttendanceActions({ baseUrl, admin }) {
   }, [baseUrl, userKey]);
 
   const mark = useCallback(
-    async (type, reason = "") => {
+    async (type, reason = "", workMode = null) => {
       try {
-        const res = await axios.post(`${baseUrl}/mark`, { type, reason });
+        const res = await axios.post(`${baseUrl}/mark`, {
+          type,
+          reason,
+          ...(workMode ? { workMode } : {}),
+        });
         if (res.data?.record) {
           const record = res.data.record;
           const serverLogs = Array.isArray(record.logs) ? record.logs : [];
           const latestMatchingLog = [...serverLogs].reverse().find((l) => l.type === type);
           const serverTs = latestMatchingLog?.timestamp || new Date().toISOString();
+          const recordedWorkMode = latestMatchingLog?.workMode || record.workMode || workMode || null;
           setData((d) => {
             const updatedRecent = [
               {
@@ -78,6 +83,7 @@ export default function useAttendanceActions({ baseUrl, admin }) {
                 type,
                 timestamp: serverTs,
                 reason,
+                ...(recordedWorkMode ? { workMode: recordedWorkMode } : {}),
               },
               ...(d.recent || []),
             ];
@@ -95,6 +101,9 @@ export default function useAttendanceActions({ baseUrl, admin }) {
         const resp = err?.response;
         if (resp && resp.status === 422 && resp.data?.requireReason) {
           return { ok: false, requireReason: true, message: resp.data.message };
+        }
+        if (resp && resp.status === 400 && resp.data?.requireWorkMode) {
+          return { ok: false, requireWorkMode: true, message: resp.data.message };
         }
         return { ok: false, message: resp?.data?.message || err.message };
       }
@@ -120,9 +129,10 @@ export default function useAttendanceActions({ baseUrl, admin }) {
   }, [userKey]);
 
   const fetchReport = useCallback(
-    async (adminId, month, page = 1, limit = 10) => {
+    async (adminId, month, page = 1, limit = 10, workMode = "all") => {
       const adminParam = adminId && adminId !== "all" ? adminId : "";
-      const cacheKey = `attendance:report:${adminParam || "all"}:${month}:${page}:${limit}`;
+      const modeParam = workMode && workMode !== "all" ? workMode : "";
+      const cacheKey = `attendance:report:${adminParam || "all"}:${month}:${page}:${limit}:${modeParam || "all"}`;
       const cached = getCache(cacheKey, userKey);
 
       if (cached) {
@@ -135,9 +145,14 @@ export default function useAttendanceActions({ baseUrl, admin }) {
       }
 
       try {
-        const repRes = await axios.get(
-          `${baseUrl}/report?adminId=${adminParam}&month=${month}&page=${page}&limit=${limit}`
-        );
+        const params = new URLSearchParams({
+          adminId: adminParam,
+          month,
+          page: String(page),
+          limit: String(limit),
+        });
+        if (modeParam) params.set("workMode", modeParam);
+        const repRes = await axios.get(`${baseUrl}/report?${params.toString()}`);
         const report = repRes.data?.data || { logs: [], meta: {}, summary: {} };
         setError(null);
         setCache(cacheKey, report, userKey);

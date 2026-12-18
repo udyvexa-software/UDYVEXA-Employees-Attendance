@@ -6,6 +6,7 @@ import {
   normalizeDoj,
   stripProfileMeta,
   extractAdminProfileFields,
+  attachProfileMeta,
   isMissingEmployeeColumnError,
 } from "../utils/adminProfileFields.js";
 
@@ -22,7 +23,7 @@ const SUPREME_DEFAULT_PERMISSIONS = {
 
 const formatAdminRecord = (admin) => {
   if (!admin) return null;
-  const { employeeId, doj, cleanPermissions } = extractAdminProfileFields(admin);
+  const { employeeId, doj, hybridEnabled, cleanPermissions } = extractAdminProfileFields(admin);
   return {
     _id: admin.id,
     id: admin.id,
@@ -31,6 +32,7 @@ const formatAdminRecord = (admin) => {
     role: admin.role || "Admin",
     employeeId,
     doj,
+    hybridEnabled,
     profilePicture: admin.profile_picture || admin.profilePicture || "",
     permissions: cleanPermissions,
     status: admin.status || "active",
@@ -41,19 +43,21 @@ const formatAdminRecord = (admin) => {
   };
 };
 
-const insertAdminWithProfileFallback = async (baseRow, employeeId, doj) => {
+const insertAdminWithProfileFallback = async (baseRow, employeeId, doj, hybridEnabled = false) => {
   const cleanEmpId = normalizeEmployeeId(employeeId);
   const cleanDoj = normalizeDoj(doj);
-  const cleanPerms = stripProfileMeta(baseRow.permissions);
+  const isHybrid = Boolean(hybridEnabled);
+  const permsWithHybrid = attachProfileMeta(baseRow.permissions, { hybridEnabled: isHybrid });
 
   const primaryAttempt = await supabase
     .from("admins")
     .insert([
       {
         ...baseRow,
-        permissions: cleanPerms,
+        permissions: permsWithHybrid,
         employee_id: cleanEmpId,
         doj: cleanDoj,
+        hybrid_enabled: isHybrid,
       },
     ])
     .select()
@@ -68,10 +72,11 @@ const insertAdminWithProfileFallback = async (baseRow, employeeId, doj) => {
     .insert([
       {
         ...baseRow,
-        permissions: {
-          ...cleanPerms,
-          __profile: { employeeId: cleanEmpId, doj: cleanDoj },
-        },
+        permissions: attachProfileMeta(baseRow.permissions, {
+          employeeId: cleanEmpId,
+          doj: cleanDoj,
+          hybridEnabled: isHybrid,
+        }),
       },
     ])
     .select()
@@ -85,7 +90,7 @@ export const createAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can create admins" });
     }
 
-    const { name, email, password, role, permissions, employeeId, doj } = req.body || {};
+    const { name, email, password, role, permissions, employeeId, doj, hybridEnabled } = req.body || {};
     const trimmedName = typeof name === "string" ? name.trim() : "";
     const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
 
@@ -112,7 +117,8 @@ export const createAdmin = async (req, res) => {
         permissions: permissions || {},
       },
       employeeId,
-      doj
+      doj,
+      Boolean(hybridEnabled)
     );
 
     if (error) {
@@ -347,7 +353,10 @@ export const updateAdminPermissions = async (req, res) => {
     if (body.status !== undefined) updateData.status = body.status;
 
     const hasProfileFieldUpdate =
-      body.employeeId !== undefined || body.doj !== undefined || body.permissions !== undefined;
+      body.employeeId !== undefined ||
+      body.doj !== undefined ||
+      body.permissions !== undefined ||
+      body.hybridEnabled !== undefined;
 
     let existingProfile = null;
     if (hasProfileFieldUpdate) {
@@ -359,20 +368,31 @@ export const updateAdminPermissions = async (req, res) => {
       existingProfile = extractAdminProfileFields(currentRow || {});
     }
 
-    if (body.permissions !== undefined) {
-      const cleaned = stripProfileMeta(body.permissions);
-      if (existingProfile && (existingProfile.employeeId || existingProfile.doj)) {
-        cleaned.__profile = {
-          employeeId:
-            body.employeeId !== undefined
-              ? normalizeEmployeeId(body.employeeId)
-              : existingProfile.employeeId,
-          doj:
-            body.doj !== undefined
-              ? normalizeDoj(body.doj)
-              : existingProfile.doj,
-        };
-      }
+    const nextHybridEnabled =
+      body.hybridEnabled !== undefined
+        ? Boolean(body.hybridEnabled)
+        : Boolean(existingProfile?.hybridEnabled);
+
+    if (body.permissions !== undefined || body.hybridEnabled !== undefined) {
+      const basePerms =
+        body.permissions !== undefined
+          ? body.permissions
+          : existingProfile?.cleanPermissions || {};
+      const existingMetaEmpId =
+        body.employeeId !== undefined
+          ? normalizeEmployeeId(body.employeeId)
+          : existingProfile?.employeeId || "";
+      const existingMetaDoj =
+        body.doj !== undefined
+          ? normalizeDoj(body.doj)
+          : existingProfile?.doj || "";
+
+      const cleaned = attachProfileMeta(basePerms, {
+        ...(existingProfile?.employeeId || existingProfile?.doj
+          ? { employeeId: existingMetaEmpId, doj: existingMetaDoj }
+          : {}),
+        hybridEnabled: nextHybridEnabled,
+      });
       updateData.permissions = cleaned;
     }
 
@@ -381,6 +401,9 @@ export const updateAdminPermissions = async (req, res) => {
     }
     if (body.doj !== undefined) {
       updateData.doj = normalizeDoj(body.doj);
+    }
+    if (body.hybridEnabled !== undefined) {
+      updateData.hybrid_enabled = Boolean(body.hybridEnabled);
     }
 
     if (body.password) {
@@ -402,25 +425,24 @@ export const updateAdminPermissions = async (req, res) => {
       const fallbackData = { ...updateData };
       delete fallbackData.employee_id;
       delete fallbackData.doj;
+      delete fallbackData.hybrid_enabled;
 
       const basePerms = stripProfileMeta(
         body.permissions !== undefined
           ? body.permissions
           : existingProfile?.cleanPermissions || {}
       );
-      fallbackData.permissions = {
-        ...basePerms,
-        __profile: {
-          employeeId:
-            body.employeeId !== undefined
-              ? normalizeEmployeeId(body.employeeId)
-              : existingProfile?.employeeId || "",
-          doj:
-            body.doj !== undefined
-              ? normalizeDoj(body.doj)
-              : existingProfile?.doj || "",
-        },
-      };
+      fallbackData.permissions = attachProfileMeta(basePerms, {
+        employeeId:
+          body.employeeId !== undefined
+            ? normalizeEmployeeId(body.employeeId)
+            : existingProfile?.employeeId || "",
+        doj:
+          body.doj !== undefined
+            ? normalizeDoj(body.doj)
+            : existingProfile?.doj || "",
+        hybridEnabled: nextHybridEnabled,
+      });
 
       const retry = await supabase
         .from("admins")

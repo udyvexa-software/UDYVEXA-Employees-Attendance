@@ -116,6 +116,7 @@ const SecuritySection = ({ role, token, admin }) => {
     password: "",
     employeeId: "",
     doj: "",
+    hybridEnabled: false,
     permissions: Object.fromEntries(permissionKeys.map((k) => [k, false])),
   });
   const [isSupreme, setIsSupreme] = useState(false);
@@ -264,6 +265,7 @@ const SecuritySection = ({ role, token, admin }) => {
           role: selectedRole,
           employeeId: newAdmin.employeeId.trim().toUpperCase(),
           doj: newAdmin.doj,
+          hybridEnabled: Boolean(newAdmin.hybridEnabled),
           permissions: newAdmin.permissions,
         },
         authConfig
@@ -281,6 +283,7 @@ const SecuritySection = ({ role, token, admin }) => {
         password: "",
         employeeId: "",
         doj: "",
+        hybridEnabled: false,
         permissions: Object.fromEntries(permissionKeys.map((k) => [k, false])),
       });
       await fetchAdmins();
@@ -515,6 +518,46 @@ const SecuritySection = ({ role, token, admin }) => {
                 </div>
               </div>
 
+              <div className="bg-sky-50/70 border border-sky-200/80 rounded-2xl p-4 mb-6">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="font-semibold text-slate-800 flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-[#EAF3FF] flex items-center justify-center text-[#018ffc] border border-sky-200/70">
+                      <Shield className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-slate-800">Hybrid Work Mode Access</p>
+                      <p className="text-xs text-slate-500">
+                        Allows this employee to choose Work from Office or Work from Home daily before Punch IN
+                      </p>
+                    </div>
+                  </div>
+                  <motion.button
+                    type="button"
+                    aria-label="Toggle Hybrid Work Mode Access"
+                    onClick={() =>
+                      setNewAdmin((prev) => ({
+                        ...prev,
+                        hybridEnabled: !prev.hybridEnabled,
+                      }))
+                    }
+                    className={`w-14 h-7 rounded-full relative transition shrink-0 cursor-pointer ${
+                      newAdmin.hybridEnabled ? "bg-[#018ffc]" : "bg-slate-300"
+                    }`}
+                  >
+                    <motion.div
+                      layout
+                      className="absolute top-1 left-1 w-5 h-5 bg-white rounded-full shadow"
+                      animate={{ x: newAdmin.hybridEnabled ? 28 : 0 }}
+                      transition={{
+                        type: "spring",
+                        stiffness: 500,
+                        damping: 20,
+                      }}
+                    />
+                  </motion.button>
+                </div>
+              </div>
+
               <div className="overflow-x-auto border border-slate-200/80 rounded-2xl shadow-xs">
                 <table className="w-full text-sm">
                   <thead className="bg-sky-50/70 text-slate-700 border-b border-sky-100">
@@ -671,9 +714,16 @@ const SecuritySection = ({ role, token, admin }) => {
                           {admin.name}
                         </td>
                         <td className="py-3.5 px-4">
-                          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#018ffc] border border-blue-100">
-                            {admin.role}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-[#018ffc] border border-blue-100">
+                              {admin.role}
+                            </span>
+                            {admin.hybridEnabled && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                Hybrid
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3.5 px-4 text-slate-600 font-medium text-xs">
                           {admin.email}
