@@ -1,6 +1,7 @@
 // controllers/roleController.js
 import { supabase } from "../config/supabaseClient.js";
 import { emitSecurityRealtimeEvent } from "../services/realtimeService.js";
+import { getTeamLeadForMember } from "../utils/teamLeadHelper.js";
 
 const VALID_ROLE_TYPES = new Set(["Employee", "Manager"]);
 
@@ -364,6 +365,26 @@ export const getAssigners = async (req, res) => {
         label: defaultName,
       },
     ];
+
+    const currentUserId = req.admin?.id || req.admin?._id;
+    if (currentUserId && req.admin?.role !== "Supreme") {
+      try {
+        const myTeamLead = await getTeamLeadForMember(currentUserId);
+        if (myTeamLead && String(myTeamLead.id) !== String(defaultId)) {
+          const tlLabel = `${myTeamLead.name} (Team Lead)`;
+          formatted.push({
+            _id: myTeamLead.id,
+            id: myTeamLead.id,
+            name: tlLabel,
+            rawName: myTeamLead.name,
+            role: "Team Lead",
+            label: tlLabel,
+          });
+        }
+      } catch (tlErr) {
+        console.warn("⚠️ Failed to resolve employee team lead for assigners:", tlErr.message);
+      }
+    }
 
     res.json({ data: formatted });
   } catch (err) {

@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import axios from "../../../axiosConfig";
-import { XCircle, AlertCircle } from "lucide-react";
+import { XCircle, AlertCircle, Users } from "lucide-react";
+import TeamMemberSelector from "./TeamMemberSelector";
 
 const formatPermissionLabel = (key) => {
   if (key === "mouUploads") return "MOU Uploads";
@@ -14,12 +15,14 @@ const formatPermissionLabel = (key) => {
 
 const EditAdminModal = ({
   admin,
+  allAdmins = [],
   onClose,
   onUpdated,
   token,
   roles = [],
   permissionKeys = [],
 }) => {
+  const isSupremeTarget = admin.role === "Supreme";
   const [form, setForm] = useState(() => {
     // Ensure all possible keys are present
     const completePermissions = Object.fromEntries(
@@ -38,6 +41,10 @@ const EditAdminModal = ({
       employeeId: admin.employeeId || "",
       doj: admin.doj || "",
       hybridEnabled: Boolean(admin.hybridEnabled),
+      isTeamLead: Boolean(admin.isTeamLead),
+      teamMemberIds: Array.isArray(admin.teamMemberIds)
+        ? admin.teamMemberIds.map((id) => String(id))
+        : [],
       permissions: completePermissions,
     };
   });
@@ -70,6 +77,12 @@ const EditAdminModal = ({
           employeeId: form.employeeId.trim().toUpperCase(),
           doj: form.doj,
           hybridEnabled: Boolean(form.hybridEnabled),
+          ...(!isSupremeTarget
+            ? {
+                isTeamLead: Boolean(form.isTeamLead),
+                teamMemberIds: form.isTeamLead ? form.teamMemberIds : [],
+              }
+            : {}),
           permissions: form.permissions,
         },
         token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
@@ -114,7 +127,7 @@ const EditAdminModal = ({
             </button>
           </div>
 
-          <div className="p-6 space-y-4">
+          <div className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
             <div>
               <label className="text-xs font-semibold text-slate-700 block mb-1">
                 Full Name
@@ -218,6 +231,83 @@ const EditAdminModal = ({
                 />
               </button>
             </div>
+
+            {!isSupremeTarget && form.role !== "Supreme" && (
+              <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200/80 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold text-slate-800">
+                        Team Lead (Tasks &amp; Standup Assigner)
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Allows assigning tasks and reviewing/exporting standups for assigned candidates
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Toggle Team Lead Access"
+                    onClick={() =>
+                      setForm((prev) => {
+                        const nextTl = !prev.isTeamLead;
+                        return {
+                          ...prev,
+                          isTeamLead: nextTl,
+                          teamMemberIds: nextTl ? prev.teamMemberIds : [],
+                          permissions: nextTl
+                            ? { ...prev.permissions, tasks: true }
+                            : prev.permissions,
+                        };
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full relative transition-colors shrink-0 cursor-pointer ${
+                      form.isTeamLead ? "bg-indigo-600" : "bg-slate-300"
+                    }`}
+                  >
+                    <motion.div
+                      layout
+                      className="absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-xs"
+                      animate={{ x: form.isTeamLead ? 20 : 0 }}
+                      transition={{ type: "spring", stiffness: 400 }}
+                    />
+                  </button>
+                </div>
+
+                {form.isTeamLead && (
+                  <div className="pt-2.5 border-t border-indigo-200/70 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-white/80 rounded-lg px-2.5 py-1.5 border border-indigo-100">
+                      <span className="text-[10px] text-slate-600">
+                        Restrict admin panel to Tasks &amp; Standup only:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            permissions: Object.fromEntries(
+                              permissionKeys.map((k) => [k, k === "tasks"])
+                            ),
+                          }))
+                        }
+                        className="px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold transition cursor-pointer shrink-0"
+                      >
+                        Tasks Only Preset
+                      </button>
+                    </div>
+                    <TeamMemberSelector
+                      candidates={allAdmins}
+                      excludeUserId={admin._id || admin.id}
+                      selectedIds={form.teamMemberIds}
+                      onChange={(ids) =>
+                        setForm((prev) => ({ ...prev, teamMemberIds: ids }))
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             <div>
               <label className="text-xs font-semibold text-slate-700 block mb-1">

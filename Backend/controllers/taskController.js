@@ -1,6 +1,7 @@
 import { supabase } from "../config/supabaseClient.js";
 import { createNotificationHelper } from "./notificationController.js";
 import { emitTaskRealtimeEvent, sendRealtimeUserEvent } from "../services/realtimeService.js";
+import { canManageTasks, getTeamMemberIds } from "../utils/teamLeadHelper.js";
 
 const parseTaskDescription = (rawDescription) => {
   let text = rawDescription || "";
@@ -103,6 +104,13 @@ export const createTask = async (req, res) => {
   try {
     const { title, description, assignedTo, dueDate, priority, deliveryType, scheduleDate, scheduleTime, scheduledAt } = req.body;
     const assignedBy = req.admin?.id || req.admin?._id;
+    const isSupreme = req.admin?.role === "Supreme";
+
+    if (!canManageTasks(req.admin)) {
+      return res.status(403).json({
+        message: "Forbidden: Only Super Admin or authorized Team Leads can assign tasks",
+      });
+    }
 
     if (!title || !title.trim()) {
       return res.status(400).json({ message: "Task title is required" });
@@ -112,6 +120,15 @@ export const createTask = async (req, res) => {
     }
     if (!dueDate) {
       return res.status(400).json({ message: "Due date is required" });
+    }
+
+    if (!isSupreme) {
+      const allowedMemberIds = await getTeamMemberIds(assignedBy);
+      if (!allowedMemberIds.includes(String(assignedTo).trim())) {
+        return res.status(403).json({
+          message: "Forbidden: You can only assign tasks to your assigned team candidates",
+        });
+      }
     }
 
     const isScheduled = deliveryType === "scheduled";
@@ -213,6 +230,9 @@ export const getTasks = async (req, res) => {
       // If no type specified for Supreme, get all tasks
     } else {
       if (type === "assigned_by") {
+        if (!req.admin?.isTeamLead) {
+          return res.json({ data: [] });
+        }
         query = query.eq("assigned_by", currentUserId);
       } else {
         query = query.eq("assigned_to", currentUserId).neq("status", "SCHEDULED");
@@ -228,6 +248,34 @@ export const getTasks = async (req, res) => {
   } catch (err) {
     console.error("Get tasks error:", err);
     res.status(500).json({ message: "Server error", error: err.message });
+  }
+};
+
+export const getTaskById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const currentUserId = req.admin?.id || req.admin?._id;
+    const userRole = req.admin?.role;
+
+    const { data: task, error } = await supabase
+      .from("tasks")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (error || !task) {
+      return res.status(404).json({ message: "Task not found" });
+    }
+
+    if (!isTaskParticipant(task, currentUserId, userRole)) {
+      return res.status(403).json({ message: "Forbidden: Not authorized to view this task" });
+    }
+
+    const [populated] = await formatTaskRecord([task]);
+    return res.json(populated);
+  } catch (err) {
+    console.error("Get task by id error:", err);
+    return res.status(500).json({ message: "Server error", error: err.message });
   }
 };
 
@@ -259,10 +307,12 @@ export const updateTask = async (req, res) => {
       scheduledAt,
     } = req.body || {};
     const currentUserId = req.admin?.id || req.admin?._id;
-    const userRole = req.admin?.role;
+    const isSupreme = req.admin?.role === "Supreme";
 
-    if (userRole !== "Supreme") {
-      return res.status(403).json({ message: "Forbidden: Only Super Admin can edit tasks" });
+    if (!canManageTasks(req.admin)) {
+      return res.status(403).json({
+        message: "Forbidden: Only Super Admin or authorized Team Leads can edit tasks",
+      });
     }
 
     const { data: existingTask, error: fetchErr } = await supabase
@@ -275,11 +325,25 @@ export const updateTask = async (req, res) => {
       return res.status(404).json({ message: "Task not found" });
     }
 
+    if (!isSupreme && String(existingTask.assigned_by) !== String(currentUserId)) {
+      return res.status(403).json({
+        message: "Forbidden: Team Leads can only edit tasks they assigned",
+      });
+    }
+
     if (!title || !String(title).trim()) {
       return res.status(400).json({ message: "Task title is required" });
     }
     if (!assignedTo) {
       return res.status(400).json({ message: "Assigned To user is required" });
+    }
+    if (!isSupreme) {
+      const allowedMemberIds = await getTeamMemberIds(currentUserId);
+      if (!allowedMemberIds.includes(String(assignedTo).trim())) {
+        return res.status(403).json({
+          message: "Forbidden: You can only assign tasks to your assigned team candidates",
+        });
+      }
     }
     if (!dueDate || isNaN(new Date(dueDate).getTime())) {
       return res.status(400).json({ message: "Valid due date is required" });
@@ -373,7 +437,7 @@ export const updateTask = async (req, res) => {
             : `Task Updated: ${updated.title}`,
           message: assigneeChanged
             ? `You have been assigned a task: ${updated.title}`
-            : `Task "${updated.title}" has been updated by Super Admin.`,
+            : `Task "${updated.title}" has been updated by ${req.admin?.name || "Admin"}.`,
           type: "task_assigned",
           sender: currentUserId,
           recipient: updated.assigned_to,
@@ -496,19 +560,9 @@ export const deleteTask = async (req, res) => {
       return res.status(404).json({ message: "Task not found" });
     }
 
-    let isManagerRole = userRole === "Supreme" || userRole === "Manager";
-    if (!isManagerRole && userRole) {
-      const { data: roleRow } = await supabase
-        .from("roles")
-        .select("type")
-        .eq("name", userRole)
-        .maybeSingle();
-      if (roleRow?.type === "Manager") {
-        isManagerRole = true;
-      }
-    }
+    const isSupreme = req.admin?.role === "Supreme";
 
-    if (!isManagerRole && String(task.assigned_by) !== String(currentUserId)) {
+    if (!isSupreme && (!req.admin?.isTeamLead || String(task.assigned_by) !== String(currentUserId))) {
       return res.status(403).json({ message: "Forbidden: Not authorized to delete this task" });
     }
 

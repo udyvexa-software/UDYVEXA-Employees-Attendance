@@ -25,6 +25,7 @@ const CreateDailyUpdateModal = ({
   admin,
   existingUpdate,
 }) => {
+  const [assigners, setAssigners] = useState([DEFAULT_ASSIGNEE]);
   const [formData, setFormData] = useState({
     date: getISTDateKey(),
     assignedBy: DEFAULT_ASSIGNEE.name,
@@ -38,22 +39,38 @@ const CreateDailyUpdateModal = ({
   const [infoModalTitle, setInfoModalTitle] = useState("");
 
   useEffect(() => {
-    if (!isOpen || existingUpdate) return;
-    // Fetch Supreme Admin assigner information when creating a new update
+    if (!isOpen) return;
+    // Fetch available assigners (Supreme Admin + employee's assigned Team Lead, if any)
     const fetchAssigners = async () => {
       try {
         const res = await axios.get("/admin/assigners");
         const list = res.data?.data || res.data || [];
-        const supreme = list.find(
-          (a) =>
-            a.role === "Supreme" ||
-            (a.name && a.name.toLowerCase().includes("super admin"))
-        );
-        const resolvedId = supreme?._id || supreme?.id || DEFAULT_ASSIGNEE.id;
-        setFormData((prev) => ({
-          ...prev,
-          assignedById: resolvedId,
-        }));
+        const normalized = Array.isArray(list)
+          ? list
+              .map((a) => ({
+                id: a._id || a.id || DEFAULT_ASSIGNEE.id,
+                name: a.label || a.name || DEFAULT_ASSIGNEE.name,
+                role: a.role || "",
+              }))
+              .filter((a) => a.name)
+          : [];
+        const finalOptions =
+          normalized.length > 0 ? normalized : [DEFAULT_ASSIGNEE];
+        setAssigners(finalOptions);
+
+        if (!existingUpdate) {
+          const supreme = finalOptions.find(
+            (a) =>
+              a.role === "Supreme" ||
+              a.name.toLowerCase().includes("super admin")
+          );
+          const defaultOpt = supreme || finalOptions[0];
+          setFormData((prev) => ({
+            ...prev,
+            assignedBy: prev.assignedBy || defaultOpt.name,
+            assignedById: defaultOpt.id,
+          }));
+        }
       } catch (err) {
         console.error("Failed to fetch assigners", err);
       }
@@ -96,7 +113,17 @@ const CreateDailyUpdateModal = ({
   }, [existingUpdate, isOpen]);
 
   const handleChange = (e) => {
-    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+    const { name, value } = e.target;
+    if (name === "assignedBy") {
+      const matched = assigners.find((a) => a.name === value);
+      setFormData((prev) => ({
+        ...prev,
+        assignedBy: value,
+        assignedById: matched?.id || prev.assignedById || DEFAULT_ASSIGNEE.id,
+      }));
+      return;
+    }
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
   const handleSubmit = async (e) => {
@@ -233,9 +260,15 @@ const CreateDailyUpdateModal = ({
               onChange={handleChange}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-slate-50 text-slate-700 font-medium focus:ring-2 focus:ring-indigo-300 focus:border-indigo-500 outline-none transition cursor-pointer"
             >
-              <option value={DEFAULT_ASSIGNEE.name}>
-                {DEFAULT_ASSIGNEE.name}
-              </option>
+              {formData.assignedBy &&
+                !assigners.some((a) => a.name === formData.assignedBy) && (
+                  <option value={formData.assignedBy}>{formData.assignedBy}</option>
+                )}
+              {assigners.map((opt) => (
+                <option key={opt.id || opt.name} value={opt.name}>
+                  {opt.name}
+                </option>
+              ))}
             </select>
           </div>
 

@@ -1,5 +1,6 @@
 import { supabase } from "../config/supabaseClient.js";
 import { generateExcel } from "../utils/excelExportHelper.js";
+import { canManageTasks, getTeamMemberIds } from "../utils/teamLeadHelper.js";
 
 const DEFAULT_SUPREME_ID = "9f9a6dce-b328-4197-a1d0-c4956ae11eec";
 const DEFAULT_SUPREME_NAME = "UDYVEXA Super Admin (Supreme)";
@@ -48,25 +49,27 @@ export const createDailyUpdate = async (req, res) => {
     const { date, assignedBy, assignedById, taskDetails, comments, summary } = req.body;
     const adminId = req.admin?.id || req.admin?._id;
 
-    // Resolve real Supreme Admin record from Supabase
-    let supremeAdminId = assignedById;
-    try {
-      const { data: supremeData } = await supabase
-        .from("admins")
-        .select("id, name, role")
-        .eq("role", "Supreme")
-        .limit(1)
-        .maybeSingle();
+    // Resolve assigner ID: preserve selected TL ID if provided; otherwise look up Supreme Admin
+    let resolvedAssignedById = assignedById;
+    if (!resolvedAssignedById) {
+      try {
+        const { data: supremeData } = await supabase
+          .from("admins")
+          .select("id, name, role")
+          .eq("role", "Supreme")
+          .limit(1)
+          .maybeSingle();
 
-      if (supremeData) {
-        supremeAdminId = supremeData.id;
+        if (supremeData) {
+          resolvedAssignedById = supremeData.id;
+        }
+      } catch (lookupErr) {
+        console.warn("Supreme Admin lookup warning:", lookupErr.message);
       }
-    } catch (lookupErr) {
-      console.warn("Supreme Admin lookup warning:", lookupErr.message);
     }
 
-    if (!supremeAdminId) {
-      supremeAdminId = DEFAULT_SUPREME_ID;
+    if (!resolvedAssignedById) {
+      resolvedAssignedById = DEFAULT_SUPREME_ID;
     }
 
     const parsedDate = date ? new Date(date) : new Date();
@@ -81,7 +84,7 @@ export const createDailyUpdate = async (req, res) => {
         : DEFAULT_SUPREME_NAME;
     const payloadSummary = JSON.stringify({
       assignedBy: resolvedAssignedBy,
-      assignedById: supremeAdminId,
+      assignedById: resolvedAssignedById,
       taskDetails: taskText,
       comments: comments || "",
     });
@@ -151,18 +154,37 @@ export const getDailyUpdates = async (req, res) => {
 
 export const getAllDailyUpdates = async (req, res) => {
   try {
-    if (req.admin?.role !== "Supreme") {
+    const isSupreme = req.admin?.role === "Supreme";
+    if (!canManageTasks(req.admin)) {
       console.warn(`[DailyUpdates Diagnostic] Unauthorized access attempt by role: ${req.admin?.role}`);
       return res.status(403).json({ message: "Not authorized" });
     }
 
     const { adminId, startDate, endDate } = req.query;
-    console.log(`[DailyUpdates Diagnostic] Query received: adminId='${adminId || ""}', startDate='${startDate || ""}', endDate='${endDate || ""}'`);
+    const requestedAdminId =
+      adminId && adminId !== "all" && adminId !== "undefined" && adminId !== "null" && adminId.trim() !== ""
+        ? adminId.trim()
+        : "";
 
     let query = supabase.from("daily_task_updates").select("*, admin:admins(id, name)");
 
-    if (adminId && adminId !== "all" && adminId !== "undefined" && adminId !== "null" && adminId.trim() !== "") {
-      query = query.eq("user_id", adminId.trim());
+    if (!isSupreme) {
+      const allowedMemberIds = await getTeamMemberIds(req.admin?.id);
+      if (allowedMemberIds.length === 0) {
+        return res.json([]);
+      }
+      if (requestedAdminId) {
+        if (!allowedMemberIds.includes(requestedAdminId)) {
+          return res.status(403).json({
+            message: "Forbidden: You can only view standups for your assigned candidates",
+          });
+        }
+        query = query.eq("user_id", requestedAdminId);
+      } else {
+        query = query.in("user_id", allowedMemberIds);
+      }
+    } else if (requestedAdminId) {
+      query = query.eq("user_id", requestedAdminId);
     }
 
     if (startDate && startDate.trim() !== "") {
@@ -200,7 +222,7 @@ export const updateDailyUpdate = async (req, res) => {
     const adminId = req.admin?.id || req.admin?._id;
     const isSupreme = req.admin?.role === "Supreme";
 
-    let finalAssignedBy = assignedBy;
+    let finalAssignedBy = assignedBy && String(assignedBy).trim() ? String(assignedBy).trim() : "";
     if (!finalAssignedBy || finalAssignedBy === "UDYVEXA Super Admin" || finalAssignedBy === "Admin") {
       finalAssignedBy = DEFAULT_SUPREME_NAME;
     }
@@ -276,16 +298,49 @@ export const deleteDailyUpdate = async (req, res) => {
 
 export const exportDailyUpdates = async (req, res) => {
   try {
-    if (req.admin?.role !== "Supreme") {
+    const isSupreme = req.admin?.role === "Supreme";
+    if (!canManageTasks(req.admin)) {
       return res.status(403).json({ message: "Not authorized" });
     }
 
     const { adminId, startDate, endDate } = req.query;
+    const requestedAdminId =
+      adminId && adminId !== "all" && adminId !== "undefined" && adminId !== "null" && adminId.trim() !== ""
+        ? adminId.trim()
+        : "";
 
     let query = supabase.from("daily_task_updates").select("*, admin:admins(id, name)");
 
-    if (adminId && adminId !== "all" && adminId !== "undefined" && adminId !== "null" && adminId.trim() !== "") {
-      query = query.eq("user_id", adminId.trim());
+    if (!isSupreme) {
+      const allowedMemberIds = await getTeamMemberIds(req.admin?.id);
+      if (requestedAdminId && !allowedMemberIds.includes(requestedAdminId)) {
+        return res.status(403).json({
+          message: "Forbidden: You can only export standups for your assigned candidates",
+        });
+      }
+      if (allowedMemberIds.length === 0) {
+        const emptyBuffer = await generateExcel(
+          "Daily Task Updates",
+          ["Date", "Name", "Assigned By", "Task Details", "Comments"],
+          []
+        );
+        res.setHeader(
+          "Content-Type",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        );
+        res.setHeader(
+          "Content-Disposition",
+          "attachment; filename=daily_task_updates.xlsx"
+        );
+        return res.send(emptyBuffer);
+      }
+      if (requestedAdminId) {
+        query = query.eq("user_id", requestedAdminId);
+      } else {
+        query = query.in("user_id", allowedMemberIds);
+      }
+    } else if (requestedAdminId) {
+      query = query.eq("user_id", requestedAdminId);
     }
     if (startDate && startDate.trim() !== "") {
       const d = new Date(startDate.includes("T") ? startDate : `${startDate}T00:00:00.000Z`);

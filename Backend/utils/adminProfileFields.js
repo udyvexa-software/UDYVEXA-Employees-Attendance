@@ -24,6 +24,10 @@ export const extractAdminProfileFields = (admin) => {
       ? admin.permissions.__profile
       : {};
 
+  const fallbackTeamMemberIds = Array.isArray(meta.teamMemberIds)
+    ? [...new Set(meta.teamMemberIds.map((id) => String(id).trim()).filter(Boolean))]
+    : [];
+
   return {
     employeeId: normalizeEmployeeId(
       admin?.employee_id ?? admin?.employeeId ?? meta.employeeId ?? ""
@@ -32,16 +36,29 @@ export const extractAdminProfileFields = (admin) => {
     hybridEnabled: Boolean(
       admin?.hybrid_enabled ?? admin?.hybridEnabled ?? meta.hybridEnabled ?? false
     ),
+    isTeamLead: Boolean(
+      admin?.is_team_lead ?? admin?.isTeamLead ?? meta.isTeamLead ?? false
+    ),
+    fallbackTeamMemberIds,
     cleanPermissions: stripProfileMeta(admin?.permissions),
   };
 };
 
-export const attachProfileMeta = (permissions, { employeeId, doj, hybridEnabled } = {}) => {
+export const attachProfileMeta = (
+  permissions,
+  { employeeId, doj, hybridEnabled, isTeamLead, teamMemberIds } = {}
+) => {
   const cleaned = stripProfileMeta(permissions);
   const meta = {};
   if (employeeId) meta.employeeId = normalizeEmployeeId(employeeId);
   if (doj) meta.doj = normalizeDoj(doj);
   if (typeof hybridEnabled === "boolean" && hybridEnabled) meta.hybridEnabled = true;
+  if (typeof isTeamLead === "boolean" && isTeamLead) meta.isTeamLead = true;
+  if (Array.isArray(teamMemberIds) && teamMemberIds.length > 0) {
+    meta.teamMemberIds = [
+      ...new Set(teamMemberIds.map((id) => String(id).trim()).filter(Boolean)),
+    ];
+  }
 
   if (Object.keys(meta).length > 0) {
     cleaned.__profile = meta;
@@ -56,6 +73,6 @@ export const isMissingEmployeeColumnError = (error) => {
   return (
     code === "42703" ||
     code === "PGRST204" ||
-    /employee_id|\bdoj\b|hybrid_enabled/i.test(msg)
+    /employee_id|\bdoj\b|hybrid_enabled|is_team_lead/i.test(msg)
   );
 };

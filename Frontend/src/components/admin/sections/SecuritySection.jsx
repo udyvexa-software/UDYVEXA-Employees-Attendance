@@ -15,9 +15,11 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  Users,
 } from "lucide-react";
 import EditAdminModal from "../modals/EditAdminModal";
 import DeleteAdminModal from "../modals/DeleteAdminModal";
+import TeamMemberSelector from "../modals/TeamMemberSelector";
 import confetti from "canvas-confetti";
 import ManageRoles from "./roles/ManageRoles";
 import RoleHierarchy from "./roles/RoleHierarchy";
@@ -117,6 +119,8 @@ const SecuritySection = ({ role, token, admin }) => {
     employeeId: "",
     doj: "",
     hybridEnabled: false,
+    isTeamLead: false,
+    teamMemberIds: [],
     permissions: Object.fromEntries(permissionKeys.map((k) => [k, false])),
   });
   const [isSupreme, setIsSupreme] = useState(false);
@@ -213,6 +217,8 @@ const SecuritySection = ({ role, token, admin }) => {
       setNewAdmin((prev) => ({
         ...prev,
         role: "Supreme",
+        isTeamLead: false,
+        teamMemberIds: [],
         permissions: Object.fromEntries(permissionKeys.map((k) => [k, true])),
       }));
     } else {
@@ -266,6 +272,8 @@ const SecuritySection = ({ role, token, admin }) => {
           employeeId: newAdmin.employeeId.trim().toUpperCase(),
           doj: newAdmin.doj,
           hybridEnabled: Boolean(newAdmin.hybridEnabled),
+          isTeamLead: !isSupreme && Boolean(newAdmin.isTeamLead),
+          teamMemberIds: !isSupreme && newAdmin.isTeamLead ? newAdmin.teamMemberIds : [],
           permissions: newAdmin.permissions,
         },
         authConfig
@@ -284,6 +292,8 @@ const SecuritySection = ({ role, token, admin }) => {
         employeeId: "",
         doj: "",
         hybridEnabled: false,
+        isTeamLead: false,
+        teamMemberIds: [],
         permissions: Object.fromEntries(permissionKeys.map((k) => [k, false])),
       });
       await fetchAdmins();
@@ -558,6 +568,88 @@ const SecuritySection = ({ role, token, admin }) => {
                 </div>
               </div>
 
+              {!isSupreme && (
+                <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-2xl p-4 mb-6 space-y-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="font-semibold text-slate-800 flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center text-indigo-600 border border-indigo-200/70">
+                        <Users className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-bold text-slate-800">
+                          Team Lead (Tasks &amp; Standup Assigner)
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Lets this user assign tasks and review/export standups for their assigned candidates only
+                        </p>
+                      </div>
+                    </div>
+                    <motion.button
+                      type="button"
+                      aria-label="Toggle Team Lead Access"
+                      onClick={() =>
+                        setNewAdmin((prev) => {
+                          const nextTl = !prev.isTeamLead;
+                          return {
+                            ...prev,
+                            isTeamLead: nextTl,
+                            teamMemberIds: nextTl ? prev.teamMemberIds : [],
+                            permissions: nextTl
+                              ? { ...prev.permissions, tasks: true }
+                              : prev.permissions,
+                          };
+                        })
+                      }
+                      className={`w-14 h-7 rounded-full relative transition shrink-0 cursor-pointer ${
+                        newAdmin.isTeamLead ? "bg-indigo-600" : "bg-slate-300"
+                      }`}
+                    >
+                      <motion.div
+                        layout
+                        className="absolute top-1 left-1 w-5 h-5 bg-white rounded-full shadow"
+                        animate={{ x: newAdmin.isTeamLead ? 28 : 0 }}
+                        transition={{
+                          type: "spring",
+                          stiffness: 500,
+                          damping: 20,
+                        }}
+                      />
+                    </motion.button>
+                  </div>
+
+                  {newAdmin.isTeamLead && (
+                    <div className="pt-3 border-t border-indigo-200/70 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-white/80 rounded-xl px-3 py-2 border border-indigo-100">
+                        <span className="text-[11px] text-slate-600">
+                          Quick preset to restrict this TL to only the Tasks &amp; Standup section:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewAdmin((prev) => ({
+                              ...prev,
+                              permissions: Object.fromEntries(
+                                permissionKeys.map((k) => [k, k === "tasks"])
+                              ),
+                            }))
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition cursor-pointer shrink-0"
+                        >
+                          Tasks &amp; Standup Only
+                        </button>
+                      </div>
+                      <TeamMemberSelector
+                        candidates={admins}
+                        selectedIds={newAdmin.teamMemberIds}
+                        onChange={(ids) =>
+                          setNewAdmin((prev) => ({ ...prev, teamMemberIds: ids }))
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="overflow-x-auto border border-slate-200/80 rounded-2xl shadow-xs">
                 <table className="w-full text-sm">
                   <thead className="bg-sky-50/70 text-slate-700 border-b border-sky-100">
@@ -723,6 +815,16 @@ const SecuritySection = ({ role, token, admin }) => {
                                 Hybrid
                               </span>
                             )}
+                            {admin.isTeamLead && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80">
+                                TL{Array.isArray(admin.teamMemberIds) ? ` · ${admin.teamMemberIds.length}` : ""}
+                              </span>
+                            )}
+                            {admin.assignedTeamLead?.name && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                Reports to: {admin.assignedTeamLead.name}
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td className="py-3.5 px-4 text-slate-600 font-medium text-xs">
@@ -760,6 +862,7 @@ const SecuritySection = ({ role, token, admin }) => {
       {editTarget && (
         <EditAdminModal
           admin={editTarget}
+          allAdmins={admins}
           onClose={() => setEditTarget(null)}
           onUpdated={fetchAdmins}
           token={token}

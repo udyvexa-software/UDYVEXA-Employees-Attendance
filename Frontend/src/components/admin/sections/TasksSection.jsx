@@ -116,8 +116,9 @@ const TasksSection = ({
   setSelectedTask,
 }) => {
   const isSupremeAdmin = role === "Supreme" || admin?.role === "Supreme";
+  const isTeamLead = Boolean(admin?.isTeamLead) && !isSupremeAdmin;
   const userKey = admin?._id || admin?.email || "global";
-  const cacheKey = `tasks:${role}:${userKey}`;
+  const cacheKey = `tasks:${role}:${isTeamLead ? "tl" : "emp"}:${userKey}`;
   const initialCache = getCache(cacheKey, userKey);
   const hasCache = !!initialCache;
 
@@ -127,9 +128,9 @@ const TasksSection = ({
   const [loading, setLoading] = useState(!hasCache);
   const [, setRefreshing] = useState(hasCache);
   const [subordinates, setSubordinates] = useState(() => ensureArray(initialCache?.subordinates));
-  const [isManager, setIsManager] = useState(() => initialCache?.isManager || false);
   const [admins, setAdmins] = useState(() => ensureArray(initialCache?.admins));
   const [, setUserIdToNameMap] = useState(() => initialCache?.userIdToNameMap || {});
+  const [dailyUpdatesView, setDailyUpdatesView] = useState("my"); // "my" | "team"
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
@@ -186,7 +187,11 @@ const TasksSection = ({
     const taskId = selectedTask?._id || selectedTask?.id;
     if (taskId && lastAutoOpenedTaskRef.current !== selectedTask) {
       lastAutoOpenedTaskRef.current = selectedTask;
-      if (role === "Supreme") {
+      const myIdStr = String(admin?._id || admin?.id || "");
+      const assignerIdStr = String(
+        selectedTask.assignedBy?._id || selectedTask.assignedBy?.id || selectedTask.assignedBy || ""
+      );
+      if (role === "Supreme" || (isTeamLead && myIdStr && assignerIdStr === myIdStr)) {
         openDetailsModal(selectedTask);
       } else {
         openRequestModal(selectedTask);
@@ -194,7 +199,7 @@ const TasksSection = ({
     } else if (!selectedTask) {
       lastAutoOpenedTaskRef.current = null;
     }
-  }, [selectedTask, role]);
+  }, [selectedTask, role, isTeamLead, admin]);
 
   useEffect(() => {
     let isMounted = true;
@@ -272,31 +277,25 @@ const TasksSection = ({
           }
         }
       } else {
-        // Normal Admin (Manager or Employee)
+        // Normal User (Team Lead or Regular Employee)
         try {
           // Fetch ALL endpoints in a SINGLE parallel batch to eliminate waterfall latency!
-          const [subordinatesRes, rolesRes, tasksRes, updatesRes, createdTasksRes] =
+          const [subordinatesRes, tasksRes, updatesRes, createdTasksRes] =
             await Promise.all([
-              axios.get("/admin/subordinates").catch(() => ({ data: { data: [] } })),
-              axios.get("/roles").catch(() => ({ data: { data: [] } })),
+              isTeamLead
+                ? axios.get("/admin/subordinates").catch(() => ({ data: { data: [] } }))
+                : Promise.resolve({ data: { data: [] } }),
               axios.get("/tasks").catch(() => ({ data: [] })),
               axios.get("/daily-updates").catch(() => ({ data: [] })),
-              axios.get("/tasks?type=assigned_by").catch(() => ({ data: [] })),
+              isTeamLead
+                ? axios.get("/tasks?type=assigned_by").catch(() => ({ data: [] }))
+                : Promise.resolve({ data: [] }),
             ]);
 
           if (!isMounted) return;
 
           const subs = ensureArray(subordinatesRes.data);
           setSubordinates(subs);
-
-          const allRoles = ensureArray(rolesRes.data);
-          const myRole = allRoles.find((r) => r.name === admin?.role);
-          const isManagerRole =
-            myRole?.type === "Manager" ||
-            admin?.role === "Manager" ||
-            role === "Manager" ||
-            role === "Supreme";
-          setIsManager(isManagerRole);
 
           const tasksData = ensureArray(tasksRes.data);
           const updatesData = ensureArray(updatesRes.data);
@@ -313,7 +312,6 @@ const TasksSection = ({
               createdTasks: createdData,
               dailyUpdates: updatesData,
               subordinates: subs,
-              isManager: isManagerRole,
               admins: [],
               userIdToNameMap: {},
             },
@@ -338,7 +336,7 @@ const TasksSection = ({
     return () => {
       isMounted = false;
     };
-  }, [role, admin, cacheKey, userKey]);
+  }, [role, admin, isTeamLead, cacheKey, userKey]);
 
   // --- REAL-TIME SUPABASE SUBSCRIPTION FOR TASKS ---
   useEffect(() => {
@@ -434,9 +432,11 @@ const TasksSection = ({
     };
   }, [admin, role]);
 
-  // Separate effect for Supreme Daily Updates filtering
+  // Separate effect for Supreme & Team Lead Daily Updates filtering
   useEffect(() => {
-    if (role === "Supreme") {
+    const shouldFetchTeamUpdates =
+      role === "Supreme" || (isTeamLead && dailyUpdatesView === "team");
+    if (shouldFetchTeamUpdates) {
       const fetchId = ++dailyUpdatesFetchIdRef.current;
       setIsDailyUpdatesLoading(true);
       setDailyUpdatesError(null);
@@ -446,13 +446,6 @@ const TasksSection = ({
           ? selectedAdminForDailyUpdates?.value
           : selectedAdminForDailyUpdates;
       const filterAdminId = !adminVal || adminVal === "all" ? "" : adminVal;
-
-      console.log("[DailyUpdates Diagnostic] Requesting updates:", {
-        filterAdminId,
-        selectedOption: selectedAdminForDailyUpdates,
-        startDate: dateRange.startDate,
-        endDate: dateRange.endDate,
-      });
 
       axios
         .get("/daily-updates/all", {
@@ -465,15 +458,6 @@ const TasksSection = ({
         .then((res) => {
           if (fetchId !== dailyUpdatesFetchIdRef.current) return;
           const records = ensureArray(res.data);
-          console.log("[DailyUpdates Diagnostic] Received records:", {
-            count: records.length,
-            records: records.map((r) => ({
-              id: r._id || r.id,
-              author: r.adminId?.name || r.createdBy,
-              assignedBy: r.assignedBy,
-              date: r.date,
-            })),
-          });
           setAllDailyUpdates(records);
         })
         .catch((err) => {
@@ -489,13 +473,13 @@ const TasksSection = ({
           }
         });
     }
-  }, [role, selectedAdminForDailyUpdates, dateRange]);
+  }, [role, isTeamLead, dailyUpdatesView, selectedAdminForDailyUpdates, dateRange]);
 
   const handleTaskCreated = (newTask) => {
     if (role === "Supreme") {
-      setTasks((prevTasks) => [newTask, ...prevTasks]);
+      setTasks((prevTasks) => upsertTask(prevTasks, newTask));
     } else {
-      setCreatedTasks((prevTasks) => [newTask, ...prevTasks]);
+      setCreatedTasks((prevTasks) => upsertTask(prevTasks, newTask));
     }
   };
 
@@ -785,19 +769,25 @@ const TasksSection = ({
   const assignTaskDropdownOptions = useMemo(() => {
     if (role === "Supreme") return admins;
     return [
-      { value: "all", label: "All Staff" },
-      ...subordinates.map((s) => ({ value: s._id, label: s.name })),
+      { value: "all", label: isTeamLead ? "All Candidates" : "All Staff" },
+      ...subordinates.map((s) => ({ value: s._id || s.id, label: s.name })),
     ];
-  }, [role, admins, subordinates]);
+  }, [role, isTeamLead, admins, subordinates]);
 
   const assignTaskViewNode = (
     <div>
+      {!isSupremeAdmin && isTeamLead && !loading && subordinates.length === 0 && (
+        <div className="mb-5 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm">
+          No team candidates are assigned to you yet. Ask your Super Admin to assign candidates under <strong>Security &amp; Roles</strong> so you can delegate tasks to them.
+        </div>
+      )}
       <button
         onClick={() => {
           setEditingTask(null);
           setIsCreateModalOpen(true);
         }}
-        className="w-full md:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white px-5 py-2.5 rounded-full shadow-sm shadow-blue-500/25 transition-all mb-6 cursor-pointer font-semibold text-sm"
+        disabled={!isSupremeAdmin && isTeamLead && subordinates.length === 0}
+        className="w-full md:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white px-5 py-2.5 rounded-full shadow-sm shadow-blue-500/25 transition-all mb-6 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-sm"
       >
         <Plus size={18} />
         <span>Create New Task</span>
@@ -874,13 +864,13 @@ const TasksSection = ({
               const assignerName = typeof task.assignedBy === "object" ? task.assignedBy.name : (task.assignedBy || "Supreme Admin");
               const commentText = task.latestComment || (task.requests && task.requests.length > 0 ? task.requests[task.requests.length - 1]?.message : "No comments");
 
-              const canEdit = isSupremeAdmin;
+              const isAssignedByMe =
+                String(task.assignedBy?._id || task.assignedBy?.id) ===
+                String(admin?._id || admin?.id);
 
-              const canDelete =
-                role === "Supreme" ||
-                role === "Manager" ||
-                isManager ||
-                String(task.assignedBy?._id || task.assignedBy?.id) === String(admin?._id || admin?.id);
+              const canEdit = isSupremeAdmin || (isTeamLead && isAssignedByMe);
+
+              const canDelete = isSupremeAdmin || (isTeamLead && isAssignedByMe);
 
               const isScheduled = task.deliveryType === "scheduled" || task.status === "SCHEDULED";
 
@@ -1352,7 +1342,7 @@ const TasksSection = ({
                 >
                   Assigned Tasks
                 </button>
-                {isManager && (
+                {isTeamLead && (
                   <button
                     type="button"
                     onClick={() => setActiveTab("assignTasks")}
@@ -1381,7 +1371,7 @@ const TasksSection = ({
           </div>
         </div>
 
-        {activeTab === "assignTasks" && isManager && assignTaskViewNode}
+        {activeTab === "assignTasks" && isTeamLead && assignTaskViewNode}
 
         {/* SECTION B: Split Two-Panel Assigned Tasks Workspace */}
         {activeTab === "assignedTasks" && (
@@ -1559,10 +1549,10 @@ const TasksSection = ({
                       const stripe =
                         priorityStripeColors[task.priority] || "bg-slate-400";
                       const canDelete =
-                        role === "Supreme" ||
-                        role === "Manager" ||
-                        String(task.assignedBy?._id || task.assignedBy?.id) ===
-                          String(admin?._id || admin?.id);
+                        isSupremeAdmin ||
+                        (isTeamLead &&
+                          String(task.assignedBy?._id || task.assignedBy?.id) ===
+                            String(admin?._id || admin?.id));
                       const myIdStr = String(admin?._id || admin?.id || "");
                       const unreadRequests = (task.requests || []).filter((req) => {
                         const reqUserId = String(
@@ -1749,6 +1739,153 @@ const TasksSection = ({
 
         {activeTab === "dailyUpdates" && (
           <div className="space-y-4">
+            {isTeamLead && (
+              <div className="bg-white rounded-2xl p-1.5 shadow-2xs border border-slate-200/80 inline-flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setDailyUpdatesView("my")}
+                  className={`py-1.5 px-4 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    dailyUpdatesView === "my"
+                      ? "bg-[#102B50] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                  }`}
+                >
+                  My Standups
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDailyUpdatesView("team")}
+                  className={`py-1.5 px-4 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    dailyUpdatesView === "team"
+                      ? "bg-[#102B50] text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                  }`}
+                >
+                  Team Standups ({subordinates.length})
+                </button>
+              </div>
+            )}
+
+            {isTeamLead && dailyUpdatesView === "team" ? (
+              <div>
+                <div className="bg-white rounded-2xl p-5 shadow-sm border mb-6 relative z-20 overflow-visible">
+                  <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-bold text-slate-800">
+                        Team Daily Updates Report
+                      </h3>
+                      <p className="text-sm text-slate-500 mt-1">
+                        Review and export daily standups submitted by your assigned candidates.
+                      </p>
+                    </div>
+                    <div className="flex flex-col sm:flex-row items-center gap-3 w-full md:w-auto ml-auto">
+                      <div className="w-full sm:w-64 relative z-30">
+                        <SearchableDropdown
+                          value={selectedAdminForDailyUpdates}
+                          onChange={(opt) =>
+                            setSelectedAdminForDailyUpdates(
+                              opt || { value: "all", label: "All Candidates" }
+                            )
+                          }
+                          options={assignTaskDropdownOptions}
+                          placeholder="All Candidates"
+                        />
+                      </div>
+                      <div className="flex items-center bg-white px-3 py-2 rounded-lg border w-full sm:w-auto">
+                        <Calendar className="w-4 h-4 text-slate-400" />
+                        <input
+                          type="date"
+                          value={dateRange.startDate}
+                          onChange={(e) =>
+                            setDateRange({ ...dateRange, startDate: e.target.value })
+                          }
+                          className="bg-transparent outline-none ml-2 text-sm w-full"
+                        />
+                      </div>
+                      <div className="flex items-center bg-white px-3 py-2 rounded-lg border w-full sm:w-auto">
+                        <Calendar className="w-4 h-4 text-slate-400" />
+                        <input
+                          type="date"
+                          value={dateRange.endDate}
+                          onChange={(e) =>
+                            setDateRange({ ...dateRange, endDate: e.target.value })
+                          }
+                          className="bg-transparent outline-none ml-2 text-sm w-full"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleExport}
+                        className="px-5 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white rounded-full flex items-center gap-2 shadow-sm shadow-blue-500/25 transition-all cursor-pointer shrink-0 font-semibold text-xs sm:text-sm"
+                      >
+                        <FileDown className="w-4 h-4" />
+                        <span>Export</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white shadow-2xs">
+                  <table className="w-full text-sm">
+                    <thead className="bg-[#102B50] text-white">
+                      <tr>
+                        <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">Date</th>
+                        <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">Candidate</th>
+                        <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">Assigned By</th>
+                        <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">Task Details</th>
+                        <th className="p-3.5 text-left font-semibold text-xs uppercase tracking-wider">Comments</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {isDailyUpdatesLoading ? (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-slate-500">
+                            <div className="flex items-center justify-center gap-2">
+                              <div className="w-5 h-5 border-2 border-[#018ffc] border-t-transparent rounded-full animate-spin"></div>
+                              <span>Loading team standups...</span>
+                            </div>
+                          </td>
+                        </tr>
+                      ) : dailyUpdatesError ? (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-red-500">
+                            <p className="font-medium">{dailyUpdatesError}</p>
+                          </td>
+                        </tr>
+                      ) : allDailyUpdates.length > 0 ? (
+                        allDailyUpdates.map((update) => (
+                          <tr
+                            key={update._id || update.id}
+                            className="border-t border-slate-100 hover:bg-sky-50/30 transition-colors"
+                          >
+                            <td className="p-3 text-slate-600 whitespace-nowrap">
+                              {formatDate(update.date)}
+                            </td>
+                            <td className="p-3 font-semibold text-slate-800 whitespace-nowrap">
+                              {update.adminId?.name || "Candidate"}
+                            </td>
+                            <td className="p-3 text-slate-600 whitespace-nowrap">
+                              {update.assignedBy || "Admin"}
+                            </td>
+                            <td className="p-3 text-slate-600">{update.taskDetails}</td>
+                            <td className="p-3 text-slate-600">{update.comments || "No comments"}</td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-slate-500">
+                            {subordinates.length === 0
+                              ? "No candidates are currently assigned to you."
+                              : "No team standup records for this selection."}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+            <>
             {/* Compact Standup Summary Bar */}
             <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-4">
@@ -1961,6 +2098,8 @@ const TasksSection = ({
                 ) : null}
               </div>
             </div>
+            </>
+            )}
           </div>
         )}
 

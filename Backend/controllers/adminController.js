@@ -9,6 +9,13 @@ import {
   attachProfileMeta,
   isMissingEmployeeColumnError,
 } from "../utils/adminProfileFields.js";
+import {
+  getAllTeamLeadMappings,
+  getTeamMemberIds,
+  getTeamLeadForMember,
+  setTeamLeadMembers,
+  clearTeamLeadMembers,
+} from "../utils/teamLeadHelper.js";
 
 const SUPREME_DEFAULT_PERMISSIONS = {
   attendance: true,
@@ -21,9 +28,13 @@ const SUPREME_DEFAULT_PERMISSIONS = {
   mouUploads: true,
 };
 
-const formatAdminRecord = (admin) => {
+const formatAdminRecord = (admin, extras = {}) => {
   if (!admin) return null;
-  const { employeeId, doj, hybridEnabled, cleanPermissions } = extractAdminProfileFields(admin);
+  const { employeeId, doj, hybridEnabled, isTeamLead, cleanPermissions } =
+    extractAdminProfileFields(admin);
+  const teamMemberIds = Array.isArray(extras.teamMemberIds)
+    ? extras.teamMemberIds
+    : [];
   return {
     _id: admin.id,
     id: admin.id,
@@ -33,6 +44,9 @@ const formatAdminRecord = (admin) => {
     employeeId,
     doj,
     hybridEnabled,
+    isTeamLead,
+    teamMemberIds: isTeamLead ? teamMemberIds : [],
+    assignedTeamLead: extras.assignedTeamLead || null,
     profilePicture: admin.profile_picture || admin.profilePicture || "",
     permissions: cleanPermissions,
     status: admin.status || "active",
@@ -43,21 +57,73 @@ const formatAdminRecord = (admin) => {
   };
 };
 
-const insertAdminWithProfileFallback = async (baseRow, employeeId, doj, hybridEnabled = false) => {
+const enrichAdminsWithTeamLeadInfo = async (adminsList) => {
+  if (!Array.isArray(adminsList) || adminsList.length === 0) return [];
+  let leadToMembers = new Map();
+  let memberToLead = new Map();
+  try {
+    const mappings = await getAllTeamLeadMappings();
+    leadToMembers = mappings.leadToMembers;
+    memberToLead = mappings.memberToLead;
+  } catch (err) {
+    console.warn("⚠️ Failed to load team lead mappings:", err.message);
+  }
+
+  const adminById = new Map(adminsList.map((a) => [String(a.id), a]));
+  const missingLeadIds = new Set();
+  for (const tlId of memberToLead.values()) {
+    if (!adminById.has(tlId)) missingLeadIds.add(tlId);
+  }
+
+  if (missingLeadIds.size > 0) {
+    const { data: extraLeads } = await supabase
+      .from("admins")
+      .select("id, name, email, role")
+      .in("id", Array.from(missingLeadIds));
+    for (const l of extraLeads || []) {
+      adminById.set(String(l.id), l);
+    }
+  }
+
+  return adminsList.map((admin) => {
+    const adminId = String(admin.id);
+    const tlId = memberToLead.get(adminId);
+    const tlRecord = tlId ? adminById.get(tlId) : null;
+    return formatAdminRecord(admin, {
+      teamMemberIds: leadToMembers.get(adminId) || [],
+      assignedTeamLead: tlRecord
+        ? { id: tlRecord.id, _id: tlRecord.id, name: tlRecord.name }
+        : null,
+    });
+  });
+};
+
+const insertAdminWithProfileFallback = async (
+  baseRow,
+  employeeId,
+  doj,
+  hybridEnabled = false,
+  isTeamLead = false
+) => {
   const cleanEmpId = normalizeEmployeeId(employeeId);
   const cleanDoj = normalizeDoj(doj);
   const isHybrid = Boolean(hybridEnabled);
-  const permsWithHybrid = attachProfileMeta(baseRow.permissions, { hybridEnabled: isHybrid });
+  const tlFlag = Boolean(isTeamLead);
+  const permsWithMeta = attachProfileMeta(baseRow.permissions, {
+    hybridEnabled: isHybrid,
+    isTeamLead: tlFlag,
+  });
 
   const primaryAttempt = await supabase
     .from("admins")
     .insert([
       {
         ...baseRow,
-        permissions: permsWithHybrid,
+        permissions: permsWithMeta,
         employee_id: cleanEmpId,
         doj: cleanDoj,
         hybrid_enabled: isHybrid,
+        is_team_lead: tlFlag,
       },
     ])
     .select()
@@ -76,6 +142,7 @@ const insertAdminWithProfileFallback = async (baseRow, employeeId, doj, hybridEn
           employeeId: cleanEmpId,
           doj: cleanDoj,
           hybridEnabled: isHybrid,
+          isTeamLead: tlFlag,
         }),
       },
     ])
@@ -90,7 +157,18 @@ export const createAdmin = async (req, res) => {
       return res.status(403).json({ message: "Forbidden: Only Supreme Admin can create admins" });
     }
 
-    const { name, email, password, role, permissions, employeeId, doj, hybridEnabled } = req.body || {};
+    const {
+      name,
+      email,
+      password,
+      role,
+      permissions,
+      employeeId,
+      doj,
+      hybridEnabled,
+      isTeamLead,
+      teamMemberIds,
+    } = req.body || {};
     const trimmedName = typeof name === "string" ? name.trim() : "";
     const trimmedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
 
@@ -107,6 +185,12 @@ export const createAdmin = async (req, res) => {
     if (existing)
       return res.status(400).json({ message: "Admin already exists" });
 
+    const tlEnabled = Boolean(isTeamLead);
+    const initialPermissions = { ...(permissions || {}) };
+    if (tlEnabled) {
+      initialPermissions.tasks = true;
+    }
+
     const passwordHash = await bcrypt.hash(password, 10);
     const { data: created, error } = await insertAdminWithProfileFallback(
       {
@@ -114,18 +198,25 @@ export const createAdmin = async (req, res) => {
         email: trimmedEmail,
         password_hash: passwordHash,
         role: role || "Admin",
-        permissions: permissions || {},
+        permissions: initialPermissions,
       },
       employeeId,
       doj,
-      Boolean(hybridEnabled)
+      Boolean(hybridEnabled),
+      tlEnabled
     );
 
     if (error) {
       return res.status(500).json({ message: "Error creating admin", error: error.message });
     }
 
-    const formatted = formatAdminRecord(created);
+    let savedMemberIds = [];
+    if (tlEnabled && Array.isArray(teamMemberIds) && teamMemberIds.length > 0) {
+      const result = await setTeamLeadMembers(created.id, teamMemberIds);
+      savedMemberIds = result.teamMemberIds;
+    }
+
+    const formatted = formatAdminRecord(created, { teamMemberIds: savedMemberIds });
     emitSecurityRealtimeEvent({
       eventName: "ADMIN_EVENT",
       type: "ADMIN_CREATED",
@@ -208,7 +299,8 @@ export const getSupremeAdmins = async (req, res) => {
       .order("name", { ascending: true });
 
     if (error) throw error;
-    res.json({ data: (admins || []).map(formatAdminRecord) });
+    const enriched = await enrichAdminsWithTeamLeadInfo(admins || []);
+    res.json({ data: enriched });
   } catch (err) {
     console.error("❌ Fetch supreme admins error:", err);
     res.status(500).json({ message: "Server error" });
@@ -228,20 +320,35 @@ export const getAdmins = async (req, res) => {
       .order("name", { ascending: true });
 
     if (error) throw error;
-    res.json({ data: (admins || []).map(formatAdminRecord) });
+    const enriched = await enrichAdminsWithTeamLeadInfo(admins || []);
+    res.json({ data: enriched });
   } catch (err) {
     console.error("❌ Fetch admins error:", err);
     res.status(500).json({ message: "Server error" });
   }
 };
 
-// Get Subordinates
+// Get Subordinates (Supreme: all users; TL: assigned candidates only; others: empty)
 export const getSubordinates = async (req, res) => {
   try {
-    const { data: admins, error } = await supabase
+    const currentUser = req.admin;
+    let query = supabase
       .from("admins")
-      .select("id, name, role")
+      .select("id, name, role, email")
       .order("name", { ascending: true });
+
+    if (currentUser?.role !== "Supreme") {
+      if (!currentUser?.isTeamLead) {
+        return res.json({ data: [] });
+      }
+      const memberIds = await getTeamMemberIds(currentUser.id);
+      if (memberIds.length === 0) {
+        return res.json({ data: [] });
+      }
+      query = query.in("id", memberIds);
+    }
+
+    const { data: admins, error } = await query;
 
     if (error) throw error;
 
@@ -255,6 +362,7 @@ export const getSubordinates = async (req, res) => {
           id: a.id,
           name: a.name,
           role: a.role,
+          email: a.email,
         });
       }
     });
@@ -266,7 +374,7 @@ export const getSubordinates = async (req, res) => {
   }
 };
 
-// Get Assigners (Potential "Assigned By" users - restricted to Supreme Admin)
+// Get Assigners (Supreme Admin + employee's assigned Team Lead, if any)
 export const getAssigners = async (req, res) => {
   try {
     const { data: supremeAdmins, error } = await supabase
@@ -307,6 +415,26 @@ export const getAssigners = async (req, res) => {
         label: defaultName,
       },
     ];
+
+    const currentUserId = req.admin?.id || req.admin?._id;
+    if (currentUserId && req.admin?.role !== "Supreme") {
+      try {
+        const myTeamLead = await getTeamLeadForMember(currentUserId);
+        if (myTeamLead && String(myTeamLead.id) !== String(defaultId)) {
+          const tlLabel = `${myTeamLead.name} (Team Lead)`;
+          formatted.push({
+            _id: myTeamLead.id,
+            id: myTeamLead.id,
+            name: tlLabel,
+            rawName: myTeamLead.name,
+            role: "Team Lead",
+            label: tlLabel,
+          });
+        }
+      } catch (tlErr) {
+        console.warn("⚠️ Failed to resolve employee team lead for assigners:", tlErr.message);
+      }
+    }
 
     res.json({ data: formatted });
   } catch (err) {
@@ -356,13 +484,15 @@ export const updateAdminPermissions = async (req, res) => {
       body.employeeId !== undefined ||
       body.doj !== undefined ||
       body.permissions !== undefined ||
-      body.hybridEnabled !== undefined;
+      body.hybridEnabled !== undefined ||
+      body.isTeamLead !== undefined ||
+      body.teamMemberIds !== undefined;
 
     let existingProfile = null;
     if (hasProfileFieldUpdate) {
       const { data: currentRow } = await supabase
         .from("admins")
-        .select("permissions")
+        .select("*")
         .eq("id", id)
         .maybeSingle();
       existingProfile = extractAdminProfileFields(currentRow || {});
@@ -373,11 +503,24 @@ export const updateAdminPermissions = async (req, res) => {
         ? Boolean(body.hybridEnabled)
         : Boolean(existingProfile?.hybridEnabled);
 
-    if (body.permissions !== undefined || body.hybridEnabled !== undefined) {
-      const basePerms =
-        body.permissions !== undefined
+    const nextIsTeamLead =
+      body.isTeamLead !== undefined
+        ? Boolean(body.isTeamLead)
+        : Boolean(existingProfile?.isTeamLead);
+
+    if (
+      body.permissions !== undefined ||
+      body.hybridEnabled !== undefined ||
+      body.isTeamLead !== undefined
+    ) {
+      const basePerms = {
+        ...(body.permissions !== undefined
           ? body.permissions
-          : existingProfile?.cleanPermissions || {};
+          : existingProfile?.cleanPermissions || {}),
+      };
+      if (body.isTeamLead === true) {
+        basePerms.tasks = true;
+      }
       const existingMetaEmpId =
         body.employeeId !== undefined
           ? normalizeEmployeeId(body.employeeId)
@@ -392,6 +535,10 @@ export const updateAdminPermissions = async (req, res) => {
           ? { employeeId: existingMetaEmpId, doj: existingMetaDoj }
           : {}),
         hybridEnabled: nextHybridEnabled,
+        isTeamLead: nextIsTeamLead,
+        ...(existingProfile?.fallbackTeamMemberIds?.length
+          ? { teamMemberIds: existingProfile.fallbackTeamMemberIds }
+          : {}),
       });
       updateData.permissions = cleaned;
     }
@@ -404,6 +551,9 @@ export const updateAdminPermissions = async (req, res) => {
     }
     if (body.hybridEnabled !== undefined) {
       updateData.hybrid_enabled = Boolean(body.hybridEnabled);
+    }
+    if (body.isTeamLead !== undefined) {
+      updateData.is_team_lead = Boolean(body.isTeamLead);
     }
 
     if (body.password) {
@@ -426,12 +576,18 @@ export const updateAdminPermissions = async (req, res) => {
       delete fallbackData.employee_id;
       delete fallbackData.doj;
       delete fallbackData.hybrid_enabled;
+      delete fallbackData.is_team_lead;
 
-      const basePerms = stripProfileMeta(
-        body.permissions !== undefined
-          ? body.permissions
-          : existingProfile?.cleanPermissions || {}
-      );
+      const basePerms = {
+        ...stripProfileMeta(
+          body.permissions !== undefined
+            ? body.permissions
+            : existingProfile?.cleanPermissions || {}
+        ),
+      };
+      if (body.isTeamLead === true) {
+        basePerms.tasks = true;
+      }
       fallbackData.permissions = attachProfileMeta(basePerms, {
         employeeId:
           body.employeeId !== undefined
@@ -442,6 +598,10 @@ export const updateAdminPermissions = async (req, res) => {
             ? normalizeDoj(body.doj)
             : existingProfile?.doj || "",
         hybridEnabled: nextHybridEnabled,
+        isTeamLead: nextIsTeamLead,
+        ...(existingProfile?.fallbackTeamMemberIds?.length
+          ? { teamMemberIds: existingProfile.fallbackTeamMemberIds }
+          : {}),
       });
 
       const retry = await supabase
@@ -461,7 +621,24 @@ export const updateAdminPermissions = async (req, res) => {
       return res.status(404).json({ message: "Admin not found" });
     }
 
-    const formatted = formatAdminRecord(updated);
+    // Sync TL candidate assignments (single TL per employee rule)
+    let savedMemberIds = [];
+    if (body.isTeamLead === false) {
+      await clearTeamLeadMembers(id);
+      savedMemberIds = [];
+    } else if (Array.isArray(body.teamMemberIds)) {
+      if (nextIsTeamLead) {
+        const resSync = await setTeamLeadMembers(id, body.teamMemberIds);
+        savedMemberIds = resSync.teamMemberIds;
+      } else {
+        await clearTeamLeadMembers(id);
+        savedMemberIds = [];
+      }
+    } else if (nextIsTeamLead) {
+      savedMemberIds = await getTeamMemberIds(id).catch(() => []);
+    }
+
+    const formatted = formatAdminRecord(updated, { teamMemberIds: savedMemberIds });
     emitSecurityRealtimeEvent({
       eventName: "ADMIN_EVENT",
       type: "ADMIN_UPDATED",

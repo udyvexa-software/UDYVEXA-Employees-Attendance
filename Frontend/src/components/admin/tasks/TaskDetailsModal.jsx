@@ -38,11 +38,10 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
     const taskId = task?._id || task?.id;
     if (taskId && (!task.title || !task.requests)) {
       axios
-        .get("/tasks")
+        .get(`/tasks/${taskId}`)
         .then((res) => {
-          const list = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-          const found = list.find((t) => String(t._id || t.id) === String(taskId));
-          if (found) setInternalTask(found);
+          const found = res.data?.task || res.data;
+          if (found && (found._id || found.id)) setInternalTask(found);
         })
         .catch(() => {});
     }
@@ -50,13 +49,13 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
 
   // Polling every 3 seconds for real-time messages when modal is open
   useEffect(() => {
-    if (!isOpen || !internalTask?._id) return;
+    const taskId = internalTask?._id || internalTask?.id;
+    if (!isOpen || !taskId) return;
 
     const interval = setInterval(async () => {
       try {
-        const res = await axios.get("/tasks");
-        const tasksList = Array.isArray(res.data) ? res.data : (res.data?.data || []);
-        const updated = tasksList.find((t) => String(t._id) === String(internalTask._id));
+        const res = await axios.get(`/tasks/${taskId}`);
+        const updated = res.data?.task || res.data;
         if (updated && updated.requests?.length !== internalTask.requests?.length) {
           setInternalTask(updated);
           if (onTaskUpdated) onTaskUpdated(updated);
@@ -67,7 +66,7 @@ const TaskDetailsModal = ({ isOpen, onClose, task, admin, onTaskUpdated }) => {
     }, 3000);
 
     return () => clearInterval(interval);
-  }, [isOpen, internalTask?._id, internalTask?.requests?.length, onTaskUpdated]);
+  }, [isOpen, internalTask?._id, internalTask?.id, internalTask?.requests?.length, onTaskUpdated]);
 
   const scrollToBottom = () => {
     setTimeout(() => {

@@ -4,6 +4,7 @@ import bcrypt from "bcrypt";
 import dotenv from "dotenv";
 import { supabase } from "../config/supabaseClient.js";
 import { extractAdminProfileFields } from "../utils/adminProfileFields.js";
+import { getTeamMemberIds } from "../utils/teamLeadHelper.js";
 
 dotenv.config();
 
@@ -21,9 +22,10 @@ const getJwtSecret = () => {
 };
 
 // Helper to format admin response with both _id and id for compatibility
-const formatAdminRecord = (admin) => {
+const formatAdminRecord = (admin, teamMemberIds = []) => {
   if (!admin) return null;
-  const { employeeId, doj, hybridEnabled, cleanPermissions } = extractAdminProfileFields(admin);
+  const { employeeId, doj, hybridEnabled, isTeamLead, cleanPermissions } =
+    extractAdminProfileFields(admin);
   return {
     _id: admin.id,
     id: admin.id,
@@ -33,6 +35,8 @@ const formatAdminRecord = (admin) => {
     employeeId,
     doj,
     hybridEnabled,
+    isTeamLead,
+    teamMemberIds: isTeamLead ? teamMemberIds : [],
     profilePicture: admin.profile_picture || admin.profilePicture || "",
     permissions: cleanPermissions,
     status: admin.status || "active",
@@ -107,7 +111,12 @@ export const login = async (req, res) => {
     res.cookie("admin_token", token, cookieOptions);
     console.log(`✅ Login successful: ${email} (${admin.role})`);
 
-    return res.json(formatAdminRecord(admin));
+    const { isTeamLead } = extractAdminProfileFields(admin);
+    const teamMemberIds = isTeamLead
+      ? await getTeamMemberIds(admin.id).catch(() => [])
+      : [];
+
+    return res.json(formatAdminRecord(admin, teamMemberIds));
   } catch (err) {
     console.error("❌ Internal server error during login:", err.message);
     res.status(500).json({ message: "Server error", error: err.message });
@@ -156,7 +165,12 @@ export const verifyAuth = async (req, res, next) => {
       return res.status(401).json({ message: "Account is inactive" });
     }
 
-    req.admin = formatAdminRecord(admin);
+    const { isTeamLead } = extractAdminProfileFields(admin);
+    const teamMemberIds = isTeamLead
+      ? await getTeamMemberIds(admin.id).catch(() => [])
+      : [];
+
+    req.admin = formatAdminRecord(admin, teamMemberIds);
     next();
   } catch (err) {
     console.error("❌ Authentication error:", err.message);
