@@ -5,6 +5,7 @@ import {
   getLeaveHistory,
   getAllLeaveRequests,
   updateLeaveStatus,
+  updatePendingLeave,
   deletePendingLeave,
   revokeDecidedLeave,
   uploadLeaveDocument,
@@ -25,10 +26,11 @@ router
 // Get all leave requests (Supreme Admin or attendance manager)
 router.route("/all").get(verifyAuth, getAllLeaveRequests);
 
-// Update leave status (approve / reject) & delete pending leave (revoke)
+// Update leave status (approve / reject), edit pending leave (employee), & delete pending leave (revoke)
 router
   .route("/:id")
   .put(verifyAuth, updateLeaveStatus)
+  .patch(verifyAuth, uploadLeaveDocMiddleware, updatePendingLeave)
   .delete(verifyAuth, deletePendingLeave);
 
 // Revoke an already approved/rejected leave with mandatory reason

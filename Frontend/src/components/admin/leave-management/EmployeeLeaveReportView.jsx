@@ -8,8 +8,10 @@ import {
   Coffee,
   FileText,
   Loader2,
+  Pencil,
   Plus,
   RotateCcw,
+  Save,
   Search,
   Tag,
   Upload,
@@ -40,6 +42,21 @@ const getDayCount = (startStr, endStr) => {
   return diff > 0 ? diff : 1;
 };
 
+const getISTTodayKey = () =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+
+const addDaysToYMD = (ymd, delta) => {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+};
+
 export default function EmployeeLeaveReportView({
   leaves = [],
   quota = {
@@ -63,6 +80,15 @@ export default function EmployeeLeaveReportView({
   const [revokeReason, setRevokeReason] = useState("");
   const [revokeError, setRevokeError] = useState("");
   const [isRevoking, setIsRevoking] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState({
+    leaveType: "scheduled",
+    startDate: "",
+    endDate: "",
+    reason: "",
+  });
+  const [editError, setEditError] = useState("");
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const counts = useMemo(() => {
     return {
@@ -97,6 +123,169 @@ export default function EmployeeLeaveReportView({
     setRevokeTarget(leave);
     setRevokeReason("");
     setRevokeError("");
+  };
+
+  const openEditModal = (leave) => {
+    const start = formatCalendarDate(leave.startDate);
+    const end = formatCalendarDate(leave.endDate || leave.startDate);
+    setEditTarget(leave);
+    setEditForm({
+      leaveType: String(leave.leaveType || "scheduled").toLowerCase(),
+      startDate: start === "—" ? "" : start,
+      endDate: end === "—" ? "" : end,
+      reason: leave.reason || "",
+    });
+    setEditError("");
+  };
+
+  const closeEditModal = () => {
+    if (isSavingEdit) return;
+    setEditTarget(null);
+    setEditError("");
+  };
+
+  const editConflict = useMemo(() => {
+    if (!editTarget || !editForm.startDate || !editForm.endDate) return null;
+    if (editForm.endDate < editForm.startDate) return null;
+    const targetId = String(editTarget._id || editTarget.id);
+    return (
+      leaves.find((l) => {
+        const lid = String(l._id || l.id);
+        if (lid === targetId) return false;
+        if (!["pending", "approved"].includes(l.status)) return false;
+        const existStart = formatCalendarDate(l.startDate);
+        const existEnd = formatCalendarDate(l.endDate || l.startDate);
+        if (existStart === "—" || existEnd === "—") return false;
+        return editForm.startDate <= existEnd && editForm.endDate >= existStart;
+      }) || null
+    );
+  }, [editTarget, editForm.startDate, editForm.endDate, leaves]);
+
+  const handleEditFieldChange = (field, value) => {
+    setEditForm((prev) => {
+      const next = { ...prev, [field]: value };
+      if (field === "startDate" && value) {
+        if (!next.endDate || next.endDate < value) {
+          next.endDate = value;
+        } else if (next.leaveType === "emergency" && getDayCount(value, next.endDate) > 2) {
+          next.endDate = addDaysToYMD(value, 1);
+        }
+      }
+      if (field === "leaveType" && value === "emergency" && next.startDate && next.endDate) {
+        if (getDayCount(next.startDate, next.endDate) > 2) {
+          next.endDate = addDaysToYMD(next.startDate, 1);
+        }
+      }
+      return next;
+    });
+    if (editError) setEditError("");
+  };
+
+  const handleSaveEdit = async (e) => {
+    if (e) e.preventDefault();
+    if (!editTarget || isSavingEdit) return;
+
+    const leaveId = editTarget._id || editTarget.id;
+    const origType = String(editTarget.leaveType || "scheduled").toLowerCase();
+    const origStart = formatCalendarDate(editTarget.startDate);
+    const origEnd = formatCalendarDate(editTarget.endDate || editTarget.startDate);
+
+    const { leaveType, startDate, endDate, reason } = editForm;
+    const cleanReason = String(reason || "").trim();
+
+    if (!startDate || !endDate) {
+      setEditError("Please select both a start date and an end date.");
+      return;
+    }
+    if (endDate < startDate) {
+      setEditError("End Date cannot be earlier than Start Date.");
+      return;
+    }
+    if (!cleanReason) {
+      setEditError("Please provide a reason for your leave request.");
+      return;
+    }
+
+    const typeChanged = leaveType !== origType;
+    const datesChanged = startDate !== origStart || endDate !== origEnd;
+    const istToday = getISTTodayKey();
+
+    if (leaveType === "emergency") {
+      const duration = getDayCount(startDate, endDate);
+      if (duration < 1 || duration > 2) {
+        setEditError("Emergency leave duration can only be 1 or 2 days.");
+        return;
+      }
+      if (typeChanged || datesChanged) {
+        const maxEmergency = addDaysToYMD(istToday, 2);
+        if (startDate < istToday || startDate > maxEmergency) {
+          setEditError(
+            "Emergency leave can be requested for today or the next 2 days only."
+          );
+          return;
+        }
+        if (endDate > maxEmergency) {
+          setEditError(
+            "Emergency leave End Date cannot exceed the day after tomorrow."
+          );
+          return;
+        }
+      }
+    } else if (leaveType === "scheduled" && (typeChanged || startDate !== origStart)) {
+      const minScheduled = addDaysToYMD(istToday, 7);
+      if (startDate < minScheduled) {
+        setEditError(
+          `Scheduled leave must be requested at least 7 days in advance (earliest: ${minScheduled}).`
+        );
+        return;
+      }
+    }
+
+    if (editConflict) {
+      const cs = formatCalendarDate(editConflict.startDate);
+      const ce = formatCalendarDate(editConflict.endDate || editConflict.startDate);
+      setEditError(
+        `Selected dates overlap with your existing ${editConflict.status} leave (${cs === ce ? cs : `${cs} to ${ce}`}).`
+      );
+      return;
+    }
+
+    setIsSavingEdit(true);
+    setEditError("");
+    try {
+      await axios.patch(`/leaves/${leaveId}`, {
+        leaveType,
+        startDate,
+        endDate,
+        reason: cleanReason,
+      });
+      pushToast({
+        title: "Leave Updated",
+        message: "Your pending leave request has been updated.",
+        intent: "success",
+      });
+      setEditTarget(null);
+      setEditError("");
+      window.dispatchEvent(new CustomEvent("leaveStatusUpdated"));
+      onRefresh?.();
+    } catch (err) {
+      console.error("Failed to update leave:", err);
+      const errMsg =
+        err.response?.data?.message ||
+        err.message ||
+        "Failed to update leave request.";
+      setEditError(errMsg);
+      pushToast({
+        title: "Update Failed",
+        message: errMsg,
+        intent: "error",
+      });
+      if (err.response?.status === 400 || err.response?.status === 409) {
+        onRefresh?.();
+      }
+    } finally {
+      setIsSavingEdit(false);
+    }
   };
 
   const closeRevokeModal = () => {
@@ -356,7 +545,7 @@ export default function EmployeeLeaveReportView({
                 <th className="px-5 py-3.5">Leave Period</th>
                 <th className="px-5 py-3.5">Duration</th>
                 <th className="px-5 py-3.5">Status</th>
-                <th className="px-5 py-3.5">Reason</th>
+                <th className="px-5 py-3.5 min-w-[240px]">Reason</th>
                 <th className="px-5 py-3.5 text-right">Document</th>
                 <th className="px-5 py-3.5 text-right">Actions</th>
               </tr>
@@ -433,16 +622,13 @@ export default function EmployeeLeaveReportView({
                         )}
                       </td>
                       <td
-                        className="px-5 py-4 text-xs text-slate-700 max-w-[220px]"
-                        title={
-                          leave.status === "revoked" && leave.revokeReason
-                            ? `${leave.reason} | Revoke reason: ${leave.revokeReason}`
-                            : leave.reason
-                        }
+                        className="px-5 py-4 text-xs text-slate-700 min-w-[240px] max-w-[420px] whitespace-normal leading-relaxed"
                       >
-                        <p className="truncate">{leave.reason}</p>
+                        <p className="whitespace-pre-wrap break-words">
+                          {leave.reason}
+                        </p>
                         {leave.status === "revoked" && leave.revokeReason && (
-                          <p className="text-[11px] text-rose-600 font-medium truncate mt-0.5">
+                          <p className="text-[11px] text-rose-600 font-medium whitespace-pre-wrap break-words mt-1">
                             Revoked: {leave.revokeReason}
                           </p>
                         )}
@@ -499,19 +685,32 @@ export default function EmployeeLeaveReportView({
                       </td>
                       <td className="px-5 py-4 text-right whitespace-nowrap">
                         {["pending", "approved", "rejected"].includes(leave.status) ? (
-                          <button
-                            type="button"
-                            onClick={() => openRevokeModal(leave)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg transition cursor-pointer border border-rose-200/80"
-                            title={
-                              leave.status === "pending"
-                                ? "Revoke and delete pending leave"
-                                : "Revoke leave with reason"
-                            }
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            <span>Revoke</span>
-                          </button>
+                          <div className="inline-flex items-center gap-2 justify-end">
+                            {leave.status === "pending" && (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(leave)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-[#018ffc] text-xs font-semibold rounded-lg transition cursor-pointer border border-sky-200/80"
+                                title="Edit pending leave request"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openRevokeModal(leave)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold rounded-lg transition cursor-pointer border border-rose-200/80"
+                              title={
+                                leave.status === "pending"
+                                  ? "Revoke and delete pending leave"
+                                  : "Revoke leave with reason"
+                              }
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Revoke</span>
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-xs text-slate-400 font-medium">—</span>
                         )}
@@ -545,6 +744,218 @@ export default function EmployeeLeaveReportView({
           onRefresh?.();
         }}
       />
+
+      {editTarget && (() => {
+        const istToday = getISTTodayKey();
+        const minScheduled = addDaysToYMD(istToday, 7);
+        const maxEmergency = addDaysToYMD(istToday, 2);
+        const origType = String(editTarget.leaveType || "scheduled").toLowerCase();
+        const origStart = formatCalendarDate(editTarget.startDate);
+        const isEmergency = editForm.leaveType === "emergency";
+        const editDays =
+          editForm.startDate && editForm.endDate && editForm.endDate >= editForm.startDate
+            ? getDayCount(editForm.startDate, editForm.endDate)
+            : 0;
+        const startMin = isEmergency
+          ? istToday
+          : origType === "scheduled" && editForm.startDate === origStart
+          ? undefined
+          : minScheduled;
+        const startMax = isEmergency ? maxEmergency : undefined;
+        const endMax = isEmergency
+          ? editForm.startDate && addDaysToYMD(editForm.startDate, 1) < maxEmergency
+            ? addDaysToYMD(editForm.startDate, 1)
+            : maxEmergency
+          : undefined;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={closeEditModal}
+          >
+            <div
+              className="bg-white rounded-2xl shadow-2xl border border-slate-200/80 w-full max-w-lg overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="bg-gradient-to-r from-[#092344] via-[#102B50] to-[#153969] px-5 py-4 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-200">
+                    <Pencil className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold">
+                      Edit Pending Leave
+                    </h3>
+                    <p className="text-[11px] text-sky-200/90">
+                      Changes are allowed before admin approval or rejection.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeEditModal}
+                  disabled={isSavingEdit}
+                  aria-label="Close modal"
+                  className="p-1.5 rounded-lg text-sky-200 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#102B50] uppercase tracking-wider mb-1.5">
+                    Category <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {[
+                      { id: "scheduled", label: "Scheduled", hint: "7+ days advance" },
+                      { id: "emergency", label: "Emergency", hint: "Today to +2 days (1–2d)" },
+                    ].map((opt) => {
+                      const active = editForm.leaveType === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleEditFieldChange("leaveType", opt.id)}
+                          className={`text-left px-3.5 py-2.5 rounded-xl border-2 transition cursor-pointer ${
+                            active
+                              ? opt.id === "emergency"
+                                ? "border-amber-500 bg-amber-50/70"
+                                : "border-[#018ffc] bg-sky-50/70"
+                              : "border-slate-200 bg-slate-50/50 hover:bg-white"
+                          }`}
+                        >
+                          <p className="text-xs font-bold text-[#102B50]">{opt.label}</p>
+                          <p className="text-[10px] text-slate-500 mt-0.5">{opt.hint}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="edit-leave-start"
+                      className="block text-xs font-bold text-[#102B50] uppercase tracking-wider mb-1.5"
+                    >
+                      Start Date <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="edit-leave-start"
+                      type="date"
+                      value={editForm.startDate}
+                      min={startMin}
+                      max={startMax}
+                      onChange={(e) => handleEditFieldChange("startDate", e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#1677E8]/20 focus:border-[#1677E8] outline-none text-slate-800"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="edit-leave-end"
+                      className="block text-xs font-bold text-[#102B50] uppercase tracking-wider mb-1.5"
+                    >
+                      End Date <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="edit-leave-end"
+                      type="date"
+                      value={editForm.endDate}
+                      min={editForm.startDate || startMin}
+                      max={endMax}
+                      onChange={(e) => handleEditFieldChange("endDate", e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#1677E8]/20 focus:border-[#1677E8] outline-none text-slate-800"
+                      required
+                    />
+                  </div>
+                </div>
+
+                {editDays > 0 && (
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/70 text-xs">
+                    <span className="text-slate-500 font-medium">Updated Duration</span>
+                    <span className="font-bold text-[#102B50] tabular-nums inline-flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5 text-[#018ffc]" />
+                      {editDays} {editDays === 1 ? "day" : "days"}
+                    </span>
+                  </div>
+                )}
+
+                {editConflict && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span>
+                      Overlaps with your existing {editConflict.status} leave (
+                      {formatCalendarDate(editConflict.startDate)} →{" "}
+                      {formatCalendarDate(editConflict.endDate || editConflict.startDate)}
+                      ).
+                    </span>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="edit-leave-reason"
+                    className="block text-xs font-bold text-[#102B50] uppercase tracking-wider mb-1.5"
+                  >
+                    Reason <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    id="edit-leave-reason"
+                    rows={4}
+                    value={editForm.reason}
+                    onChange={(e) => handleEditFieldChange("reason", e.target.value)}
+                    placeholder="Briefly state the reason for your leave..."
+                    className="w-full px-3.5 py-2.5 text-sm bg-slate-50/70 focus:bg-white border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#1677E8]/20 focus:border-[#1677E8] outline-none resize-y text-slate-800 placeholder:text-slate-400"
+                    required
+                  />
+                </div>
+
+                <p className="text-[11px] text-slate-400">
+                  To attach or replace a supporting document, use the Document column on the leave row.
+                </p>
+
+                {editError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{editError}</span>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={closeEditModal}
+                    disabled={isSavingEdit}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEdit || Boolean(editConflict)}
+                    className="px-4 py-2 rounded-xl bg-[#018ffc] hover:bg-[#007fe0] text-white text-xs sm:text-sm font-semibold transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingEdit ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Save className="w-4 h-4" />
+                        <span>Save Changes</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {revokeTarget && (
         <div

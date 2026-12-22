@@ -735,6 +735,327 @@ export const streamLeaveDocument = async (req, res) => {
   }
 };
 
+// @desc    Edit a pending leave request (employee edit before admin decision)
+// @route   PATCH /api/leaves/:id
+// @access  Private
+export const updatePendingLeave = async (req, res) => {
+  const leaveId = req.params.id;
+  const userId = req.admin?.id || req.admin?._id;
+
+  if (!userId) {
+    return res.status(401).json({ message: "User not authenticated" });
+  }
+
+  try {
+    const { data: existingLeave, error: fetchErr } = await supabase
+      .from("leaves")
+      .select("*")
+      .eq("id", leaveId)
+      .single();
+
+    if (fetchErr || !existingLeave) {
+      return res.status(404).json({ message: "Leave request not found" });
+    }
+
+    if (String(existingLeave.user_id) !== String(userId)) {
+      return res.status(403).json({
+        message: "Forbidden: You can only edit your own leave requests.",
+      });
+    }
+
+    if (existingLeave.status !== "pending") {
+      return res.status(400).json({
+        message:
+          "Only pending leave requests can be edited before an admin decision.",
+      });
+    }
+
+    const { leaveType, startDate, endDate, reason, numberOfDays } = req.body || {};
+
+    const existingType = String(existingLeave.leave_type || "").trim().toLowerCase();
+    const existingStart = toCalendarDateString(existingLeave.start_date);
+    const existingEnd = toCalendarDateString(existingLeave.end_date) || existingStart;
+
+    const normalizedLeaveType =
+      leaveType !== undefined ? String(leaveType).trim().toLowerCase() : existingType;
+
+    if (!["scheduled", "emergency"].includes(normalizedLeaveType)) {
+      return res.status(400).json({
+        message: "Invalid leaveType. Must be 'scheduled' or 'emergency'.",
+      });
+    }
+
+    const cleanReason =
+      reason !== undefined ? String(reason).trim() : String(existingLeave.reason || "").trim();
+    if (!cleanReason) {
+      return res.status(400).json({
+        message: "Please provide a reason for your leave request.",
+      });
+    }
+
+    const cleanStartDate =
+      startDate !== undefined ? toCalendarDateString(startDate) : existingStart;
+    if (!cleanStartDate) {
+      return res.status(400).json({
+        message: "Invalid start date format. Expected YYYY-MM-DD.",
+      });
+    }
+
+    let cleanEndDate =
+      endDate !== undefined ? toCalendarDateString(endDate) : "";
+    if (!cleanEndDate) {
+      if (endDate === undefined && startDate === undefined) {
+        cleanEndDate = existingEnd;
+      } else if (numberOfDays) {
+        const days = Number(numberOfDays) || 1;
+        const [sy, sm, sd] = cleanStartDate.split("-").map(Number);
+        const d = new Date(Date.UTC(sy, sm - 1, sd));
+        if (days > 1) {
+          d.setUTCDate(d.getUTCDate() + (days - 1));
+        }
+        cleanEndDate = toCalendarDateString(d);
+      } else {
+        cleanEndDate = cleanStartDate;
+      }
+    }
+
+    if (cleanEndDate < cleanStartDate) {
+      return res.status(400).json({
+        message: "Leave End Date cannot be earlier than Start Date.",
+      });
+    }
+
+    const typeChanged = normalizedLeaveType !== existingType;
+    const datesChanged =
+      cleanStartDate !== existingStart || cleanEndDate !== existingEnd;
+
+    const getISTTodayStr = () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+
+    if (normalizedLeaveType === "emergency") {
+      const [startYear, startMonth, startDay] = cleanStartDate.split("-").map(Number);
+      const [endYear, endMonth, endDay] = cleanEndDate.split("-").map(Number);
+      const startUtc = Date.UTC(startYear, startMonth - 1, startDay);
+      const endUtc = Date.UTC(endYear, endMonth - 1, endDay);
+      const diffDays = Math.round((endUtc - startUtc) / (1000 * 60 * 60 * 24)) + 1;
+
+      if (diffDays < 1 || diffDays > 2) {
+        return res.status(400).json({
+          message: "Emergency leave duration can only be 1 or 2 days.",
+        });
+      }
+
+      if (typeChanged || datesChanged) {
+        const istTodayStr = getISTTodayStr();
+        const [ty, tm, td] = istTodayStr.split("-").map(Number);
+        const maxAllowedStr = toCalendarDateString(new Date(Date.UTC(ty, tm - 1, td + 2)));
+
+        if (cleanStartDate < istTodayStr || cleanStartDate > maxAllowedStr) {
+          return res.status(400).json({
+            message:
+              "Emergency leave can be requested for today or the next 2 days only.",
+          });
+        }
+
+        if (cleanEndDate > maxAllowedStr) {
+          return res.status(400).json({
+            message:
+              "Emergency leave End Date cannot exceed the day after tomorrow.",
+          });
+        }
+      }
+    } else if (normalizedLeaveType === "scheduled" && (typeChanged || cleanStartDate !== existingStart)) {
+      const istTodayStr = getISTTodayStr();
+      const [ty, tm, td] = istTodayStr.split("-").map(Number);
+      const minScheduledStr = toCalendarDateString(new Date(Date.UTC(ty, tm - 1, td + 7)));
+
+      if (cleanStartDate < minScheduledStr) {
+        return res.status(400).json({
+          message: `Scheduled leave must be requested at least 7 days in advance (earliest: ${minScheduledStr}).`,
+        });
+      }
+    }
+
+    // Duplicate & Overlap Check (excluding the leave being edited)
+    const { data: existingActiveLeaves, error: checkErr } = await supabase
+      .from("leaves")
+      .select("id, leave_type, start_date, end_date, status")
+      .eq("user_id", userId)
+      .in("status", ["pending", "approved"])
+      .neq("id", leaveId);
+
+    if (checkErr) {
+      console.error("Error checking existing active leaves:", checkErr);
+      return res.status(500).json({ message: "Failed to validate existing leave requests." });
+    }
+
+    if (Array.isArray(existingActiveLeaves)) {
+      for (const existing of existingActiveLeaves) {
+        const existStart = toCalendarDateString(existing.start_date);
+        const existEnd = toCalendarDateString(existing.end_date) || existStart;
+
+        if (cleanStartDate <= existEnd && cleanEndDate >= existStart) {
+          const isIdentical = cleanStartDate === existStart && cleanEndDate === existEnd;
+          const statusLabel = existing.status || "active";
+          const conflictRange = existStart === existEnd ? existStart : `${existStart} to ${existEnd}`;
+          const selectedRange =
+            cleanStartDate === cleanEndDate ? cleanStartDate : `${cleanStartDate} to ${cleanEndDate}`;
+
+          const message = isIdentical
+            ? `You already have an active (${statusLabel}) leave request for ${conflictRange}. Duplicate leave requests are not permitted.`
+            : `You already have an active (${statusLabel}) leave request for ${conflictRange}, which overlaps with your selected date range (${selectedRange}).`;
+
+          return res.status(409).json({
+            message,
+            conflict: {
+              id: existing.id,
+              status: existing.status,
+              leaveType: existing.leave_type,
+              startDate: existStart,
+              endDate: existEnd,
+            },
+          });
+        }
+      }
+
+      // Annual balance enforcement (unified 30-day pool per calendar year)
+      const ANNUAL_LEAVE_LIMIT = 30;
+      const targetYear = cleanStartDate.slice(0, 4);
+      const countDays = (sStr, eStr) => {
+        const diff =
+          Math.round(
+            (Date.parse(`${eStr}T00:00:00Z`) - Date.parse(`${sStr}T00:00:00Z`)) /
+              (1000 * 60 * 60 * 24)
+          ) + 1;
+        return diff > 0 ? diff : 1;
+      };
+      const requestedDays = countDays(cleanStartDate, cleanEndDate);
+
+      let usedDays = 0;
+      for (const existing of existingActiveLeaves) {
+        if (existing.status !== "approved") continue;
+        const existStart = toCalendarDateString(existing.start_date);
+        const existEnd = toCalendarDateString(existing.end_date) || existStart;
+        if (existStart.slice(0, 4) !== targetYear) continue;
+        usedDays += countDays(existStart, existEnd);
+      }
+
+      if (usedDays + requestedDays > ANNUAL_LEAVE_LIMIT) {
+        const remaining = Math.max(0, ANNUAL_LEAVE_LIMIT - usedDays);
+        return res.status(400).json({
+          message: `Insufficient annual leave balance for ${targetYear}. Remaining: ${remaining} day(s) out of ${ANNUAL_LEAVE_LIMIT}, Requested: ${requestedDays} day(s).`,
+        });
+      }
+    }
+
+    let uploadedDocRef = null;
+    if (req.file) {
+      try {
+        const uploadResult = await uploadLeaveDocumentToCloudinary({
+          buffer: req.file.buffer,
+          originalName: req.file.originalname,
+          mimeType: req.file.mimetype,
+          leaveId,
+          userId,
+        });
+        uploadedDocRef = uploadResult.storageRef;
+      } catch (uploadErr) {
+        console.error("Cloudinary upload error on updatePendingLeave:", uploadErr);
+        return res.status(400).json({
+          message: uploadErr.message || "Failed to upload document to Cloudinary.",
+        });
+      }
+    }
+
+    const updatePayload = {
+      leave_type: normalizedLeaveType,
+      start_date: cleanStartDate,
+      end_date: cleanEndDate,
+      reason: cleanReason,
+      updated_at: new Date().toISOString(),
+    };
+    if (uploadedDocRef) {
+      updatePayload.document_url = uploadedDocRef;
+    }
+
+    const { data: updated, error: updateErr } = await supabase
+      .from("leaves")
+      .update(updatePayload)
+      .eq("id", leaveId)
+      .eq("user_id", userId)
+      .eq("status", "pending")
+      .select("*, user:admins(id, name, email)")
+      .single();
+
+    if (updateErr || !updated) {
+      if (uploadedDocRef && isCloudinaryReference(uploadedDocRef)) {
+        await deleteCloudinaryDocument(uploadedDocRef);
+      }
+      // PGRST116 means no rows matched (likely decided concurrently by admin)
+      if (updateErr?.code === "PGRST116" || !updated) {
+        return res.status(409).json({
+          message:
+            "This leave request can no longer be edited because a decision has already been made.",
+        });
+      }
+      return res.status(500).json({
+        message: "Failed to update leave request",
+        error: updateErr.message,
+      });
+    }
+
+    if (
+      uploadedDocRef &&
+      existingLeave.document_url &&
+      isCloudinaryReference(existingLeave.document_url)
+    ) {
+      try {
+        await deleteCloudinaryDocument(existingLeave.document_url);
+      } catch (docErr) {
+        console.error("Failed to delete old Cloudinary leave document:", docErr);
+      }
+    }
+
+    try {
+      const applicantName = req.admin?.name || updated.user?.name || "An employee";
+      const { data: approvers } = await supabase
+        .from("admins")
+        .select("id, name, role")
+        .or("role.eq.Supreme,role.ilike.%HR%,role.ilike.%Manager%");
+
+      if (Array.isArray(approvers)) {
+        for (const approver of approvers) {
+          if (String(approver.id) === String(userId)) continue;
+          await createNotificationHelper({
+            title: `Leave Request Updated: ${applicantName}`,
+            message: `${applicantName} updated their pending ${normalizedLeaveType} leave request (${cleanStartDate} to ${cleanEndDate}).`,
+            type: "leave_request",
+            sender: userId,
+            recipient: approver.id,
+            targetTab: "leave-management",
+            targetId: updated.id,
+          });
+        }
+      }
+    } catch (notifErr) {
+      console.error("Error sending leave update notifications:", notifErr);
+    }
+
+    const formattedUpdated = formatLeaveRecord(updated);
+    await emitLeaveRealtimeEvent({ type: "LEAVE_UPDATED", leave: formattedUpdated });
+
+    return res.status(200).json(formattedUpdated);
+  } catch (error) {
+    console.error("Error in updatePendingLeave:", error);
+    return res.status(500).json({ message: "Server error", error: error.message });
+  }
+};
+
 // @desc    Delete a pending leave request (employee revoke before decision)
 // @route   DELETE /api/leaves/:id
 // @access  Private

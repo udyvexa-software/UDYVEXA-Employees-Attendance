@@ -15,6 +15,17 @@ export const isMissingTeamLeadTableError = (error) => {
   );
 };
 
+export const isMissingTeamLeadNameColumnError = (error) => {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "");
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    /team_lead_name|member_name/i.test(msg)
+  );
+};
+
 export const isTeamLeadUser = (admin) => Boolean(admin?.isTeamLead);
 
 export const canManageTasks = (admin) =>
@@ -173,17 +184,24 @@ export const setTeamLeadMembers = async (teamLeadId, rawMemberIds = []) => {
   const tlIdStr = String(teamLeadId).trim();
   const cleanIds = normalizeMemberIds(rawMemberIds, tlIdStr);
 
-  // Validate that all IDs correspond to real admins
+  // Validate that all IDs correspond to real admins and load names for caching
   let validIds = cleanIds;
-  if (cleanIds.length > 0) {
-    const { data: existingAdmins, error: lookupErr } = await supabase
-      .from("admins")
-      .select("id")
-      .in("id", cleanIds);
-    if (lookupErr) throw lookupErr;
-    const existingSet = new Set((existingAdmins || []).map((a) => String(a.id)));
-    validIds = cleanIds.filter((id) => existingSet.has(id));
+  const adminNameMap = new Map();
+  const idsToFetch = [tlIdStr, ...cleanIds];
+  const { data: existingAdmins, error: lookupErr } = await supabase
+    .from("admins")
+    .select("id, name")
+    .in("id", idsToFetch);
+  if (lookupErr) throw lookupErr;
+
+  const existingSet = new Set();
+  for (const a of existingAdmins || []) {
+    const aid = String(a.id);
+    existingSet.add(aid);
+    adminNameMap.set(aid, a.name || "");
   }
+  validIds = cleanIds.filter((id) => existingSet.has(id));
+  const tlName = adminNameMap.get(tlIdStr) || "";
 
   // Primary path: relational team_lead_members table
   const deleteOwnRes = await supabase
@@ -200,13 +218,27 @@ export const setTeamLeadMembers = async (teamLeadId, rawMemberIds = []) => {
         .in("member_id", validIds);
       if (reassignErr) throw reassignErr;
 
-      const insertRows = validIds.map((memberId) => ({
+      const insertRowsWithNames = validIds.map((memberId) => ({
         team_lead_id: tlIdStr,
+        team_lead_name: tlName,
         member_id: memberId,
+        member_name: adminNameMap.get(memberId) || "",
       }));
-      const { error: insertErr } = await supabase
+      let { error: insertErr } = await supabase
         .from("team_lead_members")
-        .insert(insertRows);
+        .insert(insertRowsWithNames);
+
+      // Safe fallback if team_lead_name / member_name columns are not yet migrated
+      if (isMissingTeamLeadNameColumnError(insertErr)) {
+        const insertRowsBasic = validIds.map((memberId) => ({
+          team_lead_id: tlIdStr,
+          member_id: memberId,
+        }));
+        const retry = await supabase
+          .from("team_lead_members")
+          .insert(insertRowsBasic);
+        insertErr = retry.error;
+      }
       if (insertErr) throw insertErr;
     }
     return { teamMemberIds: validIds, usingFallback: false };
@@ -265,4 +297,38 @@ export const setTeamLeadMembers = async (teamLeadId, rawMemberIds = []) => {
  */
 export const clearTeamLeadMembers = async (teamLeadId) => {
   return setTeamLeadMembers(teamLeadId, []);
+};
+
+/**
+ * Keeps cached team_lead_name / member_name synchronized when an admin is renamed.
+ * Silently no-ops if the table or name columns have not been migrated yet.
+ */
+export const syncAdminNameInTeamLeadMembers = async (adminId, newName) => {
+  if (!adminId) return;
+  const idStr = String(adminId).trim();
+  const safeName = String(newName || "");
+
+  const tlRes = await supabase
+    .from("team_lead_members")
+    .update({ team_lead_name: safeName })
+    .eq("team_lead_id", idStr);
+  if (
+    tlRes.error &&
+    !isMissingTeamLeadTableError(tlRes.error) &&
+    !isMissingTeamLeadNameColumnError(tlRes.error)
+  ) {
+    throw tlRes.error;
+  }
+
+  const memRes = await supabase
+    .from("team_lead_members")
+    .update({ member_name: safeName })
+    .eq("member_id", idStr);
+  if (
+    memRes.error &&
+    !isMissingTeamLeadTableError(memRes.error) &&
+    !isMissingTeamLeadNameColumnError(memRes.error)
+  ) {
+    throw memRes.error;
+  }
 };

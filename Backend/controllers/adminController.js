@@ -15,6 +15,7 @@ import {
   getTeamLeadForMember,
   setTeamLeadMembers,
   clearTeamLeadMembers,
+  syncAdminNameInTeamLeadMembers,
 } from "../utils/teamLeadHelper.js";
 
 const SUPREME_DEFAULT_PERMISSIONS = {
@@ -636,6 +637,12 @@ export const updateAdminPermissions = async (req, res) => {
       }
     } else if (nextIsTeamLead) {
       savedMemberIds = await getTeamMemberIds(id).catch(() => []);
+    }
+
+    if (body.name !== undefined) {
+      syncAdminNameInTeamLeadMembers(updated.id, updated.name).catch((e) =>
+        console.warn("⚠️ Failed to sync admin name in team_lead_members:", e.message)
+      );
     }
 
     const formatted = formatAdminRecord(updated, { teamMemberIds: savedMemberIds });
