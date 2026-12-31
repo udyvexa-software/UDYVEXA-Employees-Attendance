@@ -7,6 +7,7 @@ import TeamMemberSelector from "./TeamMemberSelector";
 const formatPermissionLabel = (key) => {
   if (key === "mouUploads") return "MOU Uploads";
   if (key === "leave-management") return "Leave Management";
+  if (key === "placed-employees") return "Employees";
   return key
     .replace(/([A-Z])/g, " $1")
     .replace(/-/g, " ")
@@ -31,6 +32,10 @@ const EditAdminModal = ({
         key === "leave-management"
           ? admin.permissions?.["leave-management"] ??
             admin.permissions?.attendance ??
+            false
+          : key === "placed-employees"
+          ? admin.permissions?.["placed-employees"] ??
+            admin.permissions?.recruitments ??
             false
           : admin.permissions?.[key] || false,
       ])

@@ -105,6 +105,12 @@ export const openApplicantResume = async (id, authConfig) => {
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     } else if (/\.doc$/i.test(resumeName)) {
       mimeType = "application/msword";
+    } else if (/\.png$/i.test(resumeName)) {
+      mimeType = "image/png";
+    } else if (/\.jpe?g$/i.test(resumeName)) {
+      mimeType = "image/jpeg";
+    } else if (/\.webp$/i.test(resumeName)) {
+      mimeType = "image/webp";
     }
 
     const byteCharacters = atob(base64Str);
@@ -116,7 +122,7 @@ export const openApplicantResume = async (id, authConfig) => {
     const blob = new Blob([byteArray], { type: mimeType });
     const fileURL = URL.createObjectURL(blob);
 
-    if (mimeType === "application/pdf") {
+    if (mimeType === "application/pdf" || mimeType.startsWith("image/")) {
       window.open(fileURL, "_blank", "noopener,noreferrer");
     } else {
       const a = document.createElement("a");

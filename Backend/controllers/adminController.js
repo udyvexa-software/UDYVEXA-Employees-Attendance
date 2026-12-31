@@ -24,6 +24,7 @@ const SUPREME_DEFAULT_PERMISSIONS = {
   tasks: true,
   payroll: true,
   recruitments: true,
+  "placed-employees": true,
   collaborations: true,
   security: true,
   mouUploads: true,

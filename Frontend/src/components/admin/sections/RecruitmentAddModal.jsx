@@ -118,6 +118,7 @@ const RecruitmentAddModal = ({
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [resumeFile, setResumeFile] = useState(null);
   const [resumeData, setResumeData] = useState("");
+  const [resumePreviewUrl, setResumePreviewUrl] = useState("");
   const [hasExistingResume, setHasExistingResume] = useState(false);
   const [existingResumeName, setExistingResumeName] = useState("");
   const [isDragging, setIsDragging] = useState(false);
@@ -140,6 +141,7 @@ const RecruitmentAddModal = ({
       setFormData(buildInitialFormState(initialApplicant));
       setResumeFile(null);
       setResumeData("");
+      setResumePreviewUrl("");
       const hasResume = Boolean(
         initialApplicant.hasResume || initialApplicant.resumeData
       );
@@ -149,6 +151,7 @@ const RecruitmentAddModal = ({
       setFormData(INITIAL_FORM);
       setResumeFile(null);
       setResumeData("");
+      setResumePreviewUrl("");
       setHasExistingResume(false);
       setExistingResumeName("");
     }
@@ -177,29 +180,37 @@ const RecruitmentAddModal = ({
 
   const processResumeFile = (file) => {
     if (!file) return;
-    const validExt = /\.(pdf|doc|docx)$/i.test(file.name || "");
+    const validExt = /\.(pdf|doc|docx|png|jpe?g|webp)$/i.test(file.name || "");
     if (!validExt) {
-      setError("Please upload a PDF, DOC, or DOCX resume file.");
+      setError(
+        "Please upload a PDF, DOC, DOCX, or image (PNG, JPG, JPEG, WEBP) file."
+      );
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
       setError("Resume file size must be 5 MB or less.");
       setResumeFile(null);
       setResumeData("");
+      setResumePreviewUrl("");
       return;
     }
+    const isImageFile =
+      file.type?.startsWith("image/") ||
+      /\.(png|jpe?g|webp)$/i.test(file.name || "");
     setError("");
     setResumeFile(file);
     const reader = new FileReader();
     reader.onload = () => {
-      const result = reader.result || "";
-      const base64 = String(result).split(",")[1] || "";
+      const result = String(reader.result || "");
+      const base64 = result.split(",")[1] || "";
       setResumeData(base64);
+      setResumePreviewUrl(isImageFile ? result : "");
     };
     reader.onerror = () => {
       setError("Failed to read selected resume file.");
       setResumeFile(null);
       setResumeData("");
+      setResumePreviewUrl("");
     };
     reader.readAsDataURL(file);
   };
@@ -221,6 +232,7 @@ const RecruitmentAddModal = ({
   const clearResume = () => {
     setResumeFile(null);
     setResumeData("");
+    setResumePreviewUrl("");
     setHasExistingResume(false);
     setExistingResumeName("");
     setError("");
@@ -240,9 +252,6 @@ const RecruitmentAddModal = ({
     if (!positionValue) return { message: "Applying for Position is required.", step: 1 };
     if (!formData.availability) return { message: "Joining Availability is required.", step: 1 };
     if (!formData.experience) return { message: "Total Experience is required.", step: 1 };
-    if (!isEditMode && (!resumeData || !resumeFile)) {
-      return { message: "Resume file (PDF/DOC) is required.", step: 1 };
-    }
     return null;
   };
 
@@ -297,13 +306,14 @@ const RecruitmentAddModal = ({
       } else {
         const res = await axios.post("/recruitments", {
           ...payload,
-          resumeName: payload.resumeName || "resume.pdf",
+          resumeName: payload.resumeName || "",
           resumeData: payload.resumeData || "",
         });
         if (onCreated) onCreated(res.data?.recruitment);
         setFormData(INITIAL_FORM);
         setResumeFile(null);
         setResumeData("");
+        setResumePreviewUrl("");
         setActiveStep(0);
         onClose();
       }
@@ -329,15 +339,16 @@ const RecruitmentAddModal = ({
   const activeResumeName =
     resumeFile?.name || (isEditMode && hasExistingResume ? existingResumeName : "");
   const resumeDone = Boolean((resumeFile && resumeData) || (isEditMode && hasExistingResume));
-  const stepTwoDone = roleDetailsDone && (resumeDone || isEditMode);
+  const stepTwoDone = roleDetailsDone;
 
   const checklist = [
     { label: "Personal contact details", done: stepOneDone },
     { label: "Position, availability & experience", done: roleDetailsDone },
-    { label: "Resume attached (PDF/DOC)", done: resumeDone },
+    { label: "Resume attached (PDF/DOC/Image, optional)", done: resumeDone, optional: true },
   ];
-  const completedCount = checklist.filter((item) => item.done).length;
-  const readinessPct = Math.round((completedCount / checklist.length) * 100);
+  const requiredChecklist = checklist.filter((item) => !item.optional);
+  const completedCount = requiredChecklist.filter((item) => item.done).length;
+  const readinessPct = Math.round((completedCount / requiredChecklist.length) * 100);
 
   return (
     <AnimatePresence>
@@ -719,14 +730,14 @@ const RecruitmentAddModal = ({
 
                     <div>
                       <span className="text-xs font-semibold text-slate-700 block mb-1.5">
-                        Upload Resume (PDF/DOC){" "}
-                        {!isEditMode && <span className="text-rose-500">*</span>}
+                        Upload Resume (PDF/DOC/Image){" "}
+                        <span className="text-slate-400 font-normal">(Optional)</span>
                       </span>
 
                       <input
                         ref={fileInputRef}
                         type="file"
-                        accept=".pdf,.doc,.docx"
+                        accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
                         onChange={handleFileChange}
                         className="hidden"
                       />
@@ -767,15 +778,23 @@ const RecruitmentAddModal = ({
                             </span>
                           </p>
                           <p className="text-[11px] text-slate-400 mt-1">
-                            Supports PDF, DOC, DOCX up to 5 MB
+                            Supports PDF, DOC, DOCX, PNG, JPG, JPEG, WEBP up to 5 MB
                           </p>
                         </div>
                       ) : (
                         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/60">
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                              <FileCheck2 className="w-5 h-5" />
-                            </div>
+                            {resumePreviewUrl ? (
+                              <img
+                                src={resumePreviewUrl}
+                                alt={activeResumeName || "Resume preview"}
+                                className="w-10 h-10 rounded-xl object-cover border border-emerald-200 shrink-0 bg-white"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                                <FileCheck2 className="w-5 h-5" />
+                              </div>
+                            )}
                             <div className="min-w-0">
                               <p className="text-xs sm:text-sm font-bold text-slate-800 truncate">
                                 {activeResumeName}
@@ -987,7 +1006,7 @@ const RecruitmentAddModal = ({
                       ? `${formatFileSize(resumeFile.size)} · Verified`
                       : hasExistingResume
                         ? "Existing resume kept"
-                        : "Upload PDF or DOC in Step 02"}
+                        : "Optional: PDF, DOC, or image in Step 02"}
                   </p>
                 </div>
               </div>

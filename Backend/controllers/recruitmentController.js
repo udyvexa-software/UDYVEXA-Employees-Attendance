@@ -84,9 +84,9 @@ const formatRecruitmentRecord = (
   const experience = details.experience || "Fresher";
   const availability = details.availability || "Immediate";
   const gender = details.gender || "Other";
-  const resumeName = details.resumeName || "resume.pdf";
   const resumeData = details.resumeData || "";
   const hasResume = Boolean(resumeData);
+  const resumeName = hasResume ? details.resumeName || "resume.pdf" : "";
 
   const manualEmployeeId = normalizeEmployeeId(details.employeeId || "");
   const emailKey = email ? String(email).trim().toLowerCase() : "";
@@ -137,10 +137,25 @@ const enrichRecruitmentRecords = async (records, { includeResumeData = false } =
   );
 };
 
+const isEmployeesOnlyAdmin = (admin) =>
+  Boolean(
+    admin &&
+      admin.role !== "Supreme" &&
+      admin.permissions?.recruitments !== true &&
+      admin.permissions?.["placed-employees"] === true
+  );
+
 // 🧾 Get all recruitments (supports optional ?status=Placed filter)
 export const getRecruitments = async (req, res) => {
   try {
-    const statusFilter = typeof req.query?.status === "string" ? req.query.status.trim() : "";
+    const rawStatusFilter = typeof req.query?.status === "string" ? req.query.status.trim() : "";
+    const employeesOnly = isEmployeesOnlyAdmin(req.admin);
+
+    if (employeesOnly && rawStatusFilter && rawStatusFilter !== "All" && rawStatusFilter !== "Placed") {
+      return res.status(403).json({ message: "Forbidden: Employees access is scoped to Placed records only" });
+    }
+
+    const statusFilter = employeesOnly ? "Placed" : rawStatusFilter;
 
     let query = supabase
       .from("recruitments")
@@ -178,6 +193,10 @@ export const getRecruitmentById = async (req, res) => {
 
     if (error || !recruitment) {
       return res.status(404).json({ message: "Recruitment not found" });
+    }
+
+    if (isEmployeesOnlyAdmin(req.admin) && recruitment.status !== "Placed") {
+      return res.status(403).json({ message: "Forbidden: Employees access is scoped to Placed records only" });
     }
 
     const [formatted] = await enrichRecruitmentRecords([recruitment], {
@@ -235,6 +254,16 @@ const validateAndBuildRecruitmentData = (body = {}, existingDetails = null) => {
     return { status: 413, error: "Resume file exceeds maximum allowed size (5 MB)" };
   }
 
+  if (hasNewResume && resumeName) {
+    const allowedResumeExt = /\.(pdf|doc|docx|png|jpe?g|webp)$/i;
+    if (!allowedResumeExt.test(String(resumeName).trim())) {
+      return {
+        status: 400,
+        error: "Resume must be a PDF, DOC, DOCX, PNG, JPG, JPEG, or WEBP file",
+      };
+    }
+  }
+
   const cleanDoj = normalizeDoj(doj);
   const resolvedEmployeeId =
     employeeId !== undefined
@@ -242,9 +271,9 @@ const validateAndBuildRecruitmentData = (body = {}, existingDetails = null) => {
       : normalizeEmployeeId(existingDetails?.employeeId || "");
   const resolvedResumeName = hasNewResume
     ? String(resumeName || "resume.pdf").slice(0, 180)
-    : existingDetails
+    : existingDetails && rawResume
       ? String(resumeName || existingDetails.resumeName || "resume.pdf").slice(0, 180)
-      : String(resumeName || "resume.pdf").slice(0, 180);
+      : "";
 
   const applicantDetails = {
     fullName: candidateName,
@@ -344,6 +373,10 @@ export const updateRecruitment = async (req, res) => {
       return res.status(404).json({ message: "Recruitment not found" });
     }
 
+    if (isEmployeesOnlyAdmin(req.admin) && existing.status !== "Placed") {
+      return res.status(403).json({ message: "Forbidden: Employees access is scoped to Placed records only" });
+    }
+
     const existingDetails = parseRecruitmentDetails(existing);
     const built = validateAndBuildRecruitmentData(req.body, existingDetails);
     if (built.error) {
@@ -410,6 +443,24 @@ export const updateRecruitmentStatus = async (req, res) => {
       return res.status(400).json({ message: "Invalid recruitment status" });
     }
 
+    if (isEmployeesOnlyAdmin(req.admin)) {
+      const { data: existing, error: fetchError } = await supabase
+        .from("recruitments")
+        .select("id, status")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (fetchError) {
+        return res.status(500).json({ message: "Error fetching recruitment", error: fetchError.message });
+      }
+      if (!existing) {
+        return res.status(404).json({ message: "Not found or update failed" });
+      }
+      if (existing.status !== "Placed") {
+        return res.status(403).json({ message: "Forbidden: Employees access is scoped to Placed records only" });
+      }
+    }
+
     const { data: record, error } = await supabase
       .from("recruitments")
       .update({ status, updated_at: new Date().toISOString() })
@@ -471,7 +522,14 @@ export const deleteRecruitment = async (req, res) => {
 // 📄 Export recruitments to Excel (supports optional ?status=Placed filter)
 export const exportRecruitmentsToExcel = async (req, res) => {
   try {
-    const statusFilter = typeof req.query?.status === "string" ? req.query.status.trim() : "";
+    const rawStatusFilter = typeof req.query?.status === "string" ? req.query.status.trim() : "";
+    const employeesOnly = isEmployeesOnlyAdmin(req.admin);
+
+    if (employeesOnly && rawStatusFilter && rawStatusFilter !== "All" && rawStatusFilter !== "Placed") {
+      return res.status(403).json({ message: "Forbidden: Employees access is scoped to Placed records only" });
+    }
+
+    const statusFilter = employeesOnly ? "Placed" : rawStatusFilter;
 
     let query = supabase
       .from("recruitments")

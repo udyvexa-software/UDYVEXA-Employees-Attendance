@@ -245,6 +245,7 @@ export const createSupremeAdmin = async (req, res) => {
             tasks: true,
             payroll: true,
             recruitments: true,
+            "placed-employees": true,
             collaborations: true,
             security: true,
             mouUploads: true,

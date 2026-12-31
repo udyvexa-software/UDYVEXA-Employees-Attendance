@@ -31,6 +31,7 @@ const permissionKeys = [
   "tasks",
   "payroll",
   "recruitments",
+  "placed-employees",
   "collaborations",
   "security",
   "mouUploads",
@@ -39,6 +40,7 @@ const permissionKeys = [
 const formatPermissionLabel = (key) => {
   if (key === "mouUploads") return "MOU Uploads";
   if (key === "leave-management") return "Leave Management";
+  if (key === "placed-employees") return "Employees";
   return key
     .replace(/([A-Z])/g, " $1")
     .replace(/-/g, " ")

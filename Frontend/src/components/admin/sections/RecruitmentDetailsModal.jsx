@@ -316,10 +316,12 @@ const RecruitmentDetailsModal = ({
                 <button
                   type="button"
                   onClick={() => onViewResume?.(applicantId)}
-                  className="flex-1 min-w-[160px] flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#0066cc] text-white rounded-xl hover:shadow-md hover:shadow-blue-500/25 transition-all text-xs sm:text-sm font-semibold cursor-pointer active:scale-[0.99]"
+                  disabled={!applicant.hasResume}
+                  title={applicant.hasResume ? "View Resume" : "No resume attached"}
+                  className="flex-1 min-w-[160px] flex items-center justify-center gap-2 px-4 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#0066cc] text-white rounded-xl hover:shadow-md hover:shadow-blue-500/25 transition-all text-xs sm:text-sm font-semibold cursor-pointer active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-none"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>View Resume</span>
+                  <span>{applicant.hasResume ? "View Resume" : "No Resume"}</span>
                 </button>
                 <button
                   type="button"

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS public.admins (
       "tasks": false,
       "payroll": false,
       "recruitments": false,
+      "placed-employees": false,
       "collaborations": false,
       "security": false,
       "mouUploads": false
