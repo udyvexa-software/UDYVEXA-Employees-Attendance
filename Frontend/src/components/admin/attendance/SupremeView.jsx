@@ -13,6 +13,7 @@ import {
   Sparkles,
   Building2,
   Home,
+  Loader2,
 } from "lucide-react";
 
 import StatusBadge from "./StatusBadge";
@@ -73,6 +74,7 @@ export default function SupremeView({
   });
   const [workModeFilter, setWorkModeFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (
@@ -223,17 +225,22 @@ export default function SupremeView({
       alert("Select month first");
       return;
     }
+    if (exporting) return;
 
     try {
+      setExporting(true);
       await exportFullExcel({
         month,
         staffList,
         selected,
         selectedOption,
+        workMode: workModeFilter,
       });
     } catch (err) {
       console.error("Export failed:", err);
-      alert("Export failed");
+      alert(err?.response?.data?.message || "Export failed");
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -396,10 +403,15 @@ export default function SupremeView({
               <button
                 type="button"
                 onClick={handleExport}
-                className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white rounded-full font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm shadow-blue-500/25 transition-all cursor-pointer"
+                disabled={exporting}
+                className="w-full sm:w-auto px-5 py-2.5 bg-gradient-to-r from-[#018ffc] to-[#005bb5] hover:from-[#007fe0] hover:to-[#004ca3] text-white rounded-full font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm shadow-blue-500/25 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <FileDown className="w-4 h-4" />
-                <span>Export Full</span>
+                {exporting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileDown className="w-4 h-4" />
+                )}
+                <span>{exporting ? "Exporting..." : "Export Full"}</span>
               </button>
             </div>
           </div>

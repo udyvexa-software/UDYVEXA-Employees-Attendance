@@ -739,6 +739,479 @@ export const exportAttendanceData = async (req, res) => {
   }
 };
 
+const safeParseDate = (ts) => {
+  if (!ts) return null;
+  if (ts instanceof Date) return isNaN(ts.getTime()) ? null : ts;
+  if (typeof ts === "object" && ts.$date) {
+    const d = new Date(ts.$date);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(ts);
+  return isNaN(d.getTime()) ? null : d;
+};
+
+const toDateKeyUTCOrIST = (val) => {
+  if (!val) return "";
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
+  const d = safeParseDate(val);
+  return d ? getISTDateString(d) : "";
+};
+
+const getMonthBounds = (month) => {
+  const [yearStr, monStr] = String(month).split("-");
+  const year = Number(yearStr);
+  const mon = Number(monStr);
+  const daysInMonth = new Date(Date.UTC(year, mon, 0)).getUTCDate();
+  return {
+    year,
+    mon,
+    daysInMonth,
+    monthStart: `${yearStr}-${monStr}-01`,
+    monthEnd: `${yearStr}-${monStr}-${String(daysInMonth).padStart(2, "0")}`,
+  };
+};
+
+const isSundayDateStr = (dateStr) => {
+  const [y, m, d] = String(dateStr).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay() === 0;
+};
+
+const listDateStringsInclusive = (startStr, endStr) => {
+  if (!startStr || !endStr || startStr > endStr) return [];
+  const [sy, sm, sd] = startStr.split("-").map(Number);
+  const [ey, em, ed] = endStr.split("-").map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  const dates = [];
+  while (cur <= end) {
+    const y = cur.getUTCFullYear();
+    const m = String(cur.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(cur.getUTCDate()).padStart(2, "0");
+    dates.push(`${y}-${m}-${d}`);
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return dates;
+};
+
+const fetchAllAttendanceRowsForMonth = async (month, adminId) => {
+  const PAGE = 1000;
+  let offset = 0;
+  const allRows = [];
+
+  while (true) {
+    let query = supabase
+      .from("attendances")
+      .select("*, admin:admins(id, name, email, role)")
+      .like("date", `${month}%`)
+      .order("date", { ascending: true })
+      .order("id", { ascending: true })
+      .range(offset, offset + PAGE - 1);
+
+    if (adminId && adminId !== "all") {
+      query = query.eq("admin_id", adminId);
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+    const chunk = data || [];
+    allRows.push(...chunk);
+    if (chunk.length < PAGE) break;
+    offset += PAGE;
+  }
+
+  return allRows;
+};
+
+export const buildMonthlyAttendanceExport = async ({
+  month,
+  adminId = "all",
+  workMode = "",
+  now = new Date(),
+}) => {
+  const { monthStart, monthEnd } = getMonthBounds(month);
+  const todayIST = getISTDateString(now);
+  const effectiveEnd = monthEnd < todayIST ? monthEnd : todayIST;
+  const workModeFilter = normalizeWorkMode(workMode);
+  const filterByAdmin = Boolean(adminId && adminId !== "all");
+
+  // Fetch attendances, approved leaves, holidays, and admins in parallel
+  const attendancePromise = fetchAllAttendanceRowsForMonth(month, adminId);
+
+  let leavesQuery = supabase
+    .from("leaves")
+    .select("id, user_id, leave_type, reason, start_date, end_date, status")
+    .eq("status", "approved")
+    .lte("start_date", `${monthEnd}T23:59:59.999Z`)
+    .gte("end_date", `${monthStart}T00:00:00.000Z`);
+  if (filterByAdmin) {
+    leavesQuery = leavesQuery.eq("user_id", adminId);
+  }
+
+  const holidaysQuery = supabase
+    .from("holidays")
+    .select("id, title, date")
+    .gte("date", `${monthStart}T00:00:00.000Z`)
+    .lte("date", `${monthEnd}T23:59:59.999Z`);
+
+  let adminsQuery = supabase
+    .from("admins")
+    .select("id, name, email, role, status, doj, created_at, hybrid_enabled")
+    .order("name", { ascending: true });
+  if (filterByAdmin) {
+    adminsQuery = adminsQuery.eq("id", adminId);
+  }
+
+  const [attendanceRows, leavesRes, holidaysRes, adminsRes] = await Promise.all([
+    attendancePromise,
+    leavesQuery,
+    holidaysQuery,
+    adminsQuery,
+  ]);
+
+  let adminsData = adminsRes.data || [];
+  if (adminsRes.error && /doj|hybrid_enabled/i.test(String(adminsRes.error.message || ""))) {
+    let fallbackAdminsQuery = supabase
+      .from("admins")
+      .select("id, name, email, role, status, created_at")
+      .order("name", { ascending: true });
+    if (filterByAdmin) fallbackAdminsQuery = fallbackAdminsQuery.eq("id", adminId);
+    const retry = await fallbackAdminsQuery;
+    if (retry.error) throw retry.error;
+    adminsData = retry.data || [];
+  } else if (adminsRes.error) {
+    throw adminsRes.error;
+  }
+
+  if (leavesRes.error) {
+    console.warn("Leaves lookup warning during export-full:", leavesRes.error.message);
+  }
+  if (holidaysRes.error) {
+    console.warn("Holidays lookup warning during export-full:", holidaysRes.error.message);
+  }
+
+  // Holiday date map
+  const holidayMap = new Map();
+  for (const h of holidaysRes.data || []) {
+    const dk = toDateKeyUTCOrIST(h.date);
+    if (dk && dk >= monthStart && dk <= monthEnd) {
+      holidayMap.set(dk, h.title || "Holiday");
+    }
+  }
+
+  // Attendance lookup maps
+  const attByAdminDate = new Map();
+  const earliestLogByAdmin = new Map();
+  const adminIdsWithActivity = new Set();
+
+  for (const row of attendanceRows) {
+    const sid = String(row.admin_id || "");
+    if (!sid) continue;
+    adminIdsWithActivity.add(sid);
+    attByAdminDate.set(`${sid}::${row.date}`, row);
+    const prevEarliest = earliestLogByAdmin.get(sid);
+    if (!prevEarliest || row.date < prevEarliest) {
+      earliestLogByAdmin.set(sid, row.date);
+    }
+  }
+
+  // Approved leave lookup map (expanded across month dates)
+  const leaveByAdminDate = new Map();
+  for (const lv of leavesRes.data || []) {
+    const sid = String(lv.user_id || "");
+    if (!sid) continue;
+    const lvStart = toDateKeyUTCOrIST(lv.start_date);
+    const lvEnd = toDateKeyUTCOrIST(lv.end_date) || lvStart;
+    if (!lvStart) continue;
+    const clampedStart = lvStart < monthStart ? monthStart : lvStart;
+    const clampedEnd = lvEnd > monthEnd ? monthEnd : lvEnd;
+    for (const d of listDateStringsInclusive(clampedStart, clampedEnd)) {
+      if (!isSundayDateStr(d) && !holidayMap.has(d)) {
+        leaveByAdminDate.set(`${sid}::${d}`, {
+          leaveType: lv.leave_type || "Leave",
+          reason: lv.reason || "",
+        });
+        adminIdsWithActivity.add(sid);
+      }
+    }
+  }
+
+  // Build admin directory (include non-Supreme active staff, plus any admin with logs/leaves this month)
+  const adminById = new Map();
+  for (const adm of adminsData) {
+    const sid = String(adm.id);
+    const isSupreme = String(adm.role || "").toLowerCase() === "supreme";
+    const isActive = !adm.status || String(adm.status).toLowerCase() === "active";
+    if (filterByAdmin || (!isSupreme && (isActive || adminIdsWithActivity.has(sid))) || adminIdsWithActivity.has(sid)) {
+      adminById.set(sid, adm);
+    }
+  }
+  for (const row of attendanceRows) {
+    const sid = String(row.admin_id || "");
+    if (sid && !adminById.has(sid)) {
+      adminById.set(sid, {
+        id: sid,
+        name: row.admin?.name || (row.name && row.name !== "Unknown" ? row.name : "") || "Staff Member",
+        email: row.admin?.email || "",
+        role: row.admin?.role || "Admin",
+        created_at: row.created_at,
+        doj: "",
+      });
+    }
+  }
+
+  const summary = [];
+  const enrichedLogs = [];
+
+  for (const [sid, adm] of adminById.entries()) {
+    const employeeName =
+      (adm.name && adm.name !== "Unknown" ? adm.name : null) ||
+      adm.email ||
+      "Staff Member";
+    const employeeRole = adm.role || "Admin";
+    const createdDate = toDateKeyUTCOrIST(adm.created_at);
+    const dojDate = toDateKeyUTCOrIST(adm.doj);
+    const earliestLogDate = earliestLogByAdmin.get(sid) || "";
+
+    let startDate = monthStart;
+    if (createdDate && createdDate > startDate) startDate = createdDate;
+    if (dojDate && dojDate >= monthStart && dojDate <= monthEnd && dojDate > startDate) {
+      startDate = dojDate;
+    }
+    if (earliestLogDate && earliestLogDate < startDate) {
+      startDate = earliestLogDate;
+    }
+
+    // Collect all dates to evaluate for this employee
+    const candidateDates = new Set(listDateStringsInclusive(startDate, effectiveEnd));
+    for (const row of attendanceRows) {
+      if (String(row.admin_id) === sid && row.date) candidateDates.add(row.date);
+    }
+    for (const key of leaveByAdminDate.keys()) {
+      if (key.startsWith(`${sid}::`)) {
+        candidateDates.add(key.slice(sid.length + 2));
+      }
+    }
+
+    const sortedDates = Array.from(candidateDates).sort();
+    const stat = {
+      adminId: sid,
+      name: employeeName,
+      email: adm.email || "",
+      role: employeeRole,
+      totalDays: 0,
+      presentDays: 0,
+      wfoDays: 0,
+      wfhDays: 0,
+      leave: 0,
+      late: 0,
+      early: 0,
+      absent: 0,
+      logoutMissed: 0,
+      totalHours: 0,
+    };
+
+    for (const dateStr of sortedDates) {
+      const key = `${sid}::${dateStr}`;
+      const row = attByAdminDate.get(key);
+      const approvedLeave = leaveByAdminDate.get(key);
+      const isHoliday = holidayMap.has(dateStr);
+      const isSunday = isSundayDateStr(dateStr);
+
+      if (row) {
+        const dayLogs = Array.isArray(row.logs) ? row.logs : [];
+        const isLeaveRow =
+          String(row.status || "").toLowerCase() === "leave" ||
+          dayLogs.some((l) => l.type === "LEAVE");
+        const isAbsentRow = String(row.status || "").toLowerCase() === "absent";
+
+        if (isLeaveRow) {
+          if (workModeFilter) continue;
+          stat.leave++;
+          stat.totalDays++;
+          enrichedLogs.push({
+            _id: row.id,
+            id: row.id,
+            adminId: { _id: sid, id: sid, name: employeeName, email: adm.email || "", role: employeeRole },
+            name: employeeName,
+            date: dateStr,
+            status: "Leave",
+            workMode: "",
+            logs: dayLogs,
+            flags: ["Leave"],
+            isLate: false,
+            isEarly: false,
+            isLogoutMissed: false,
+            isInProgress: false,
+            totalHours: 0,
+            note: dayLogs.find((l) => l.type === "LEAVE")?.reason || approvedLeave?.reason || "Leave",
+          });
+          continue;
+        }
+
+        if (isAbsentRow) {
+          if (workModeFilter) continue;
+          stat.absent++;
+          stat.totalDays++;
+          enrichedLogs.push({
+            _id: row.id,
+            id: row.id,
+            adminId: { _id: sid, id: sid, name: employeeName, email: adm.email || "", role: employeeRole },
+            name: employeeName,
+            date: dateStr,
+            status: "Absent",
+            workMode: "",
+            logs: dayLogs,
+            flags: [],
+            isLate: false,
+            isEarly: false,
+            isLogoutMissed: false,
+            isInProgress: false,
+            totalHours: 0,
+            note: "Marked Absent",
+          });
+          continue;
+        }
+
+        // Present day (legacy rows without work_mode default to WFO)
+        const resolvedMode = resolveRecordWorkMode(row) || "WFO";
+        if (workModeFilter && resolvedMode !== workModeFilter) continue;
+
+        const inLogs = dayLogs
+          .filter((l) => l.type === "IN" && safeParseDate(l.timestamp))
+          .sort((a, b) => safeParseDate(a.timestamp) - safeParseDate(b.timestamp));
+        const outLogs = dayLogs
+          .filter((l) => l.type === "OUT" && safeParseDate(l.timestamp))
+          .sort((a, b) => safeParseDate(a.timestamp) - safeParseDate(b.timestamp));
+
+        const firstIn = inLogs.length > 0 ? safeParseDate(inLogs[0].timestamp) : null;
+        const lastOut = outLogs.length > 0 ? safeParseDate(outLogs[outLogs.length - 1].timestamp) : null;
+
+        const isLate = Boolean(firstIn && !isTimeBefore(firstIn, LATE_IN_HOURS, LATE_IN_MINUTES));
+        const isEarly = Boolean(lastOut && isTimeBefore(lastOut, EARLY_OUT_HOURS, EARLY_OUT_MINUTES));
+        const isInProgress = Boolean(firstIn && !lastOut && dateStr === todayIST);
+        const isLogoutMissed = Boolean(firstIn && !lastOut && dateStr < todayIST);
+
+        let dayHours = 0;
+        if (firstIn && lastOut) {
+          dayHours = Math.max(0, (lastOut.getTime() - firstIn.getTime()) / 3600000);
+        } else if (isInProgress) {
+          dayHours = Math.max(0, (now.getTime() - firstIn.getTime()) / 3600000);
+        }
+
+        const flags = [];
+        if (isLate) flags.push("Late");
+        if (isEarly) flags.push("Early");
+
+        stat.presentDays++;
+        stat.totalDays++;
+        if (resolvedMode === "WFO") stat.wfoDays++;
+        else if (resolvedMode === "WFH") stat.wfhDays++;
+        if (isLate) stat.late++;
+        if (isEarly) stat.early++;
+        if (isLogoutMissed) stat.logoutMissed++;
+        stat.totalHours += dayHours;
+
+        enrichedLogs.push({
+          _id: row.id,
+          id: row.id,
+          adminId: { _id: sid, id: sid, name: employeeName, email: adm.email || "", role: employeeRole },
+          name: employeeName,
+          date: dateStr,
+          status: isLate ? "Late" : isEarly ? "Early" : "Present",
+          workMode: resolvedMode,
+          logs: dayLogs,
+          flags,
+          clockIn: firstIn ? firstIn.toISOString() : null,
+          clockOut: lastOut ? lastOut.toISOString() : null,
+          isLate,
+          isEarly,
+          isLogoutMissed,
+          isInProgress,
+          totalHours: Number(dayHours.toFixed(2)),
+          lateInReason: isLate ? inLogs[0]?.reason || "" : "",
+          earlyOutReason: isEarly ? outLogs[outLogs.length - 1]?.reason || "" : "",
+          note: isInProgress
+            ? "Shift in progress (live hours)"
+            : isLogoutMissed
+              ? "Logout missed"
+              : "",
+        });
+      } else if (!workModeFilter) {
+        if (approvedLeave) {
+          stat.leave++;
+          stat.totalDays++;
+          enrichedLogs.push({
+            _id: `leave-${sid}-${dateStr}`,
+            id: `leave-${sid}-${dateStr}`,
+            adminId: { _id: sid, id: sid, name: employeeName, email: adm.email || "", role: employeeRole },
+            name: employeeName,
+            date: dateStr,
+            status: "Leave",
+            workMode: "",
+            logs: [],
+            flags: ["Leave"],
+            clockIn: null,
+            clockOut: null,
+            isLate: false,
+            isEarly: false,
+            isLogoutMissed: false,
+            isInProgress: false,
+            totalHours: 0,
+            note: `Approved Leave (${approvedLeave.leaveType})${approvedLeave.reason ? `: ${approvedLeave.reason}` : ""}`,
+          });
+        } else if (!isSunday && !isHoliday && dateStr >= startDate && dateStr < todayIST) {
+          stat.absent++;
+          stat.totalDays++;
+          enrichedLogs.push({
+            _id: `absent-${sid}-${dateStr}`,
+            id: `absent-${sid}-${dateStr}`,
+            adminId: { _id: sid, id: sid, name: employeeName, email: adm.email || "", role: employeeRole },
+            name: employeeName,
+            date: dateStr,
+            status: "Absent",
+            workMode: "",
+            logs: [],
+            flags: [],
+            clockIn: null,
+            clockOut: null,
+            isLate: false,
+            isEarly: false,
+            isLogoutMissed: false,
+            isInProgress: false,
+            totalHours: 0,
+            note: "No punch recorded",
+          });
+        }
+      }
+    }
+
+    stat.totalHours = Number(stat.totalHours.toFixed(2));
+    if (filterByAdmin || stat.totalDays > 0) {
+      summary.push(stat);
+    }
+  }
+
+  summary.sort((a, b) => a.name.localeCompare(b.name));
+  enrichedLogs.sort((a, b) => {
+    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    return a.name.localeCompare(b.name);
+  });
+
+  return {
+    logs: enrichedLogs,
+    summary,
+    meta: {
+      month,
+      workMode: workModeFilter || "all",
+      today: todayIST,
+      generatedAt: now.toISOString(),
+      holidays: Array.from(holidayMap.keys()).sort(),
+      employeeCount: summary.length,
+    },
+  };
+};
+
 export const exportFullMonth = async (req, res) => {
   try {
     const callerRole = req.admin?.role || req.admin?.roleName;
@@ -747,84 +1220,18 @@ export const exportFullMonth = async (req, res) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const { month, adminId } = req.query;
+    const { month, adminId, workMode } = req.query;
     if (!month || !/^\d{4}-\d{2}$/.test(String(month))) {
       return res.status(400).json({ message: "Valid month required (YYYY-MM)" });
     }
 
-    let query = supabase
-      .from("attendances")
-      .select("*, admin:admins(id, name, email, role)")
-      .like("date", `${month}%`);
-
-    if (adminId && adminId !== "all") {
-      query = query.eq("admin_id", adminId);
-    }
-
-    const { data: logs, error } = await query.order("date", { ascending: true });
-
-    if (error) throw error;
-
-    const missingAdminIds = Array.from(
-      new Set(
-        (logs || [])
-          .filter((d) => !d.admin && d.admin_id)
-          .map((d) => d.admin_id)
-      )
-    );
-
-    let adminMap = {};
-    if (missingAdminIds.length > 0) {
-      const { data: adminsData } = await supabase
-        .from("admins")
-        .select("id, name, email, role")
-        .in("id", missingAdminIds);
-
-      (adminsData || []).forEach((adm) => {
-        adminMap[adm.id] = adm;
-      });
-    }
-
-    const formatted = (logs || []).map((d) => {
-      const adminObj = d.admin || adminMap[d.admin_id] || null;
-      const employeeName = adminObj?.name || (d.name && d.name !== "Unknown" ? d.name : null) || adminObj?.email || "Staff Member";
-      const dayLogs = Array.isArray(d.logs) ? d.logs : [];
-      const flags = [];
-      if (d.status === "Leave" || dayLogs.some((l) => l.type === "LEAVE")) {
-        flags.push("Leave");
-      }
-      const inLogs = dayLogs
-        .filter((l) => l.type === "IN")
-        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-      const outLogs = dayLogs
-        .filter((l) => l.type === "OUT")
-        .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-      if (inLogs[0]?.timestamp && !isTimeBefore(new Date(inLogs[0].timestamp), LATE_IN_HOURS, LATE_IN_MINUTES)) {
-        flags.push("Late");
-      }
-      if (outLogs[outLogs.length - 1]?.timestamp && isTimeBefore(new Date(outLogs[outLogs.length - 1].timestamp), EARLY_OUT_HOURS, EARLY_OUT_MINUTES)) {
-        flags.push("Early");
-      }
-      return {
-        _id: d.id,
-        id: d.id,
-        adminId: {
-          _id: d.admin_id,
-          id: d.admin_id,
-          name: employeeName,
-          email: adminObj?.email || "",
-          role: adminObj?.role || "Admin",
-        },
-        name: employeeName,
-        date: d.date,
-        status: d.status,
-        workMode: resolveRecordWorkMode(d),
-        logs: dayLogs,
-        flags: [...new Set(flags)],
-      };
+    const result = await buildMonthlyAttendanceExport({
+      month: String(month),
+      adminId: adminId || "all",
+      workMode: workMode || "",
     });
 
-    return res.json({ logs: formatted });
+    return res.json(result);
   } catch (err) {
     console.error("Export-full error:", err);
     return res.status(500).json({ message: "Export failed" });
