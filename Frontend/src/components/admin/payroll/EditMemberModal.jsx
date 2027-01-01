@@ -14,8 +14,12 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
     gender: "Male",
     bank: "",
     accountNumber: "",
+    annualCTC: 0,
+    pfMode: "cap",
     basicSalary: 0,
     houseRentAllowance: 0,
+    specialAllowance: 0,
+    employerPF: 0,
     employeePF: 0,
     professionalTax: 0,
     incomeTax: 0,
@@ -38,8 +42,12 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
         gender: member.gender || "Male",
         bank: member.bank || "",
         accountNumber: member.accountNumber || "",
+        annualCTC: member.annualCTC || 0,
+        pfMode: member.pfMode === "full_basic" ? "full_basic" : "cap",
         basicSalary: member.basicSalary || member.baseSalary || 0,
         houseRentAllowance: member.houseRentAllowance || 0,
+        specialAllowance: member.specialAllowance || 0,
+        employerPF: member.employerPF || 0,
         employeePF: member.employeePF || 0,
         professionalTax: member.professionalTax || 0,
         incomeTax: member.incomeTax || 0,
@@ -50,13 +58,33 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
   const handleSave = () => {
     if (submitting || !member?._id) return;
     setSubmitting(true);
+    const basic = Number(formData.basicSalary) || 0;
+    const hra = Number(formData.houseRentAllowance) || 0;
+    const special = Number(formData.specialAllowance) || 0;
+    const empPF = Number(formData.employerPF) || 0;
+    const eePF = Number(formData.employeePF) || 0;
+    const pt = Number(formData.professionalTax) || 0;
+    const it = Number(formData.incomeTax) || 0;
+    const gross = basic + hra + special;
+    const monthlyGrossCTC = gross + empPF;
+    const annualCTC = Number(formData.annualCTC) || monthlyGrossCTC * 12;
+    const netSalary = Math.max(0, gross - (eePF + pt + it));
+
     const updatedMember = {
       ...formData,
-      basicSalary: Number(formData.basicSalary) || 0,
-      houseRentAllowance: Number(formData.houseRentAllowance) || 0,
-      employeePF: Number(formData.employeePF) || 0,
-      professionalTax: Number(formData.professionalTax) || 0,
-      incomeTax: Number(formData.incomeTax) || 0,
+      annualCTC,
+      monthlyGrossCTC,
+      grossMonthlySalary: gross,
+      annualNetSalary: netSalary * 12,
+      pfMode: formData.pfMode === "full_basic" ? "full_basic" : "cap",
+      basicSalary: basic,
+      houseRentAllowance: hra,
+      specialAllowance: special,
+      employerPF: empPF,
+      employeePF: eePF,
+      professionalTax: pt,
+      incomeTax: it,
+      netSalary,
     };
     axios
       .put(`/payroll/members/${member._id}`, updatedMember)
@@ -220,6 +248,21 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               <div>
                 <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Annual CTC (₹)
+                </label>
+                <input
+                  type="number"
+                  placeholder="450000"
+                  value={formData.annualCTC}
+                  onChange={(e) =>
+                    setFormData({ ...formData, annualCTC: e.target.value })
+                  }
+                  className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
                   Basic Salary
                 </label>
                 <input
@@ -246,6 +289,52 @@ const EditMemberModal = ({ isOpen, onClose, onMemberUpdated, member }) => {
                   }
                   className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
                 />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Special / Conveyance Allowance
+                </label>
+                <input
+                  type="number"
+                  placeholder="0"
+                  value={formData.specialAllowance}
+                  onChange={(e) =>
+                    setFormData({ ...formData, specialAllowance: e.target.value })
+                  }
+                  className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Employer PF
+                </label>
+                <input
+                  type="number"
+                  placeholder="0"
+                  value={formData.employerPF}
+                  onChange={(e) =>
+                    setFormData({ ...formData, employerPF: e.target.value })
+                  }
+                  className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  PF Calculation Mode
+                </label>
+                <select
+                  value={formData.pfMode}
+                  onChange={(e) =>
+                    setFormData({ ...formData, pfMode: e.target.value })
+                  }
+                  className="w-full h-10 px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 outline-none transition-all"
+                >
+                  <option value="cap">Statutory Cap (₹1,800/mo)</option>
+                  <option value="full_basic">12% of Full Basic</option>
+                </select>
               </div>
 
               <div>

@@ -15,6 +15,23 @@ const formatPayrollMember = (pm) => {
   const empName = adminInfo?.name || pm.name || pm.admin_name || details.name || "N/A";
   const empEmail = adminInfo?.email || pm.email || pm.admin_email || details.email || "N/A";
 
+  const houseRentAllowance = Number(allowances.houseRentAllowance || allowances.hra || 0);
+  const specialAllowance = Number(allowances.specialAllowance || allowances.special || 0);
+  const employerPF = Number(allowances.employerPF || 0);
+  const employeePF = Number(deductions.employeePF || deductions.pf || 0);
+  const professionalTax = Number(deductions.professionalTax || deductions.pt || 0);
+  const incomeTax = Number(deductions.incomeTax || deductions.it || 0);
+  const grossMonthlySalary = Number(
+    allowances.grossMonthlySalary ?? baseSalary + houseRentAllowance + specialAllowance
+  );
+  const monthlyGrossCTC = Number(
+    allowances.monthlyGrossCTC ?? grossMonthlySalary + employerPF
+  );
+  const annualCTC = Number(allowances.annualCTC ?? monthlyGrossCTC * 12);
+  const netSalaryVal = Number(pm.net_salary || pm.netSalary || 0);
+  const annualNetSalary = Number(allowances.annualNetSalary ?? netSalaryVal * 12);
+  const pfMode = allowances.pfMode === "full_basic" ? "full_basic" : "cap";
+
   return {
     _id: pm.id,
     id: pm.id,
@@ -32,14 +49,21 @@ const formatPayrollMember = (pm) => {
     gender: pm.gender || details.gender || "Male",
     bank: pm.bank || details.bank || "",
     accountNumber: pm.account_number || details.accountNumber || pm.accountNumber || "",
-    houseRentAllowance: Number(allowances.houseRentAllowance || allowances.hra || 0),
-    employeePF: Number(deductions.employeePF || deductions.pf || 0),
-    professionalTax: Number(deductions.professionalTax || deductions.pt || 0),
-    incomeTax: Number(deductions.incomeTax || deductions.it || 0),
+    houseRentAllowance,
+    specialAllowance,
+    employerPF,
+    grossMonthlySalary,
+    monthlyGrossCTC,
+    annualCTC,
+    annualNetSalary,
+    pfMode,
+    employeePF,
+    professionalTax,
+    incomeTax,
     allowances: allowances,
     deductions: deductions,
     details: details,
-    netSalary: Number(pm.net_salary || pm.netSalary || 0),
+    netSalary: netSalaryVal,
     payslips: pm.payslips || [],
     createdAt: pm.created_at,
     updatedAt: pm.updated_at,
@@ -103,6 +127,13 @@ export const addPayrollMember = async (req, res) => {
       bank,
       accountNumber,
       houseRentAllowance,
+      specialAllowance,
+      employerPF,
+      annualCTC,
+      monthlyGrossCTC,
+      grossMonthlySalary,
+      annualNetSalary,
+      pfMode,
       employeePF,
       professionalTax,
       incomeTax,
@@ -120,6 +151,20 @@ export const addPayrollMember = async (req, res) => {
     }
 
     const salaryVal = Number(basicSalary ?? baseSalary ?? 0);
+    const hraVal = Number(houseRentAllowance ?? allowances?.houseRentAllowance ?? 0);
+    const specialVal = Number(specialAllowance ?? allowances?.specialAllowance ?? 0);
+    const empPFVal = Number(employerPF ?? allowances?.employerPF ?? 0);
+    const grossVal = Number(grossMonthlySalary ?? salaryVal + hraVal + specialVal);
+    const monthlyCTCVal = Number(monthlyGrossCTC ?? grossVal + empPFVal);
+    const annualCTCVal = Number(annualCTC ?? monthlyCTCVal * 12);
+    const eePFVal = Number(employeePF ?? deductions?.employeePF ?? 0);
+    const ptVal = Number(professionalTax ?? deductions?.professionalTax ?? 0);
+    const itVal = Number(incomeTax ?? deductions?.incomeTax ?? 0);
+    const computedNet = Number(
+      netSalary !== undefined ? netSalary : Math.max(0, grossVal - (eePFVal + ptVal + itVal))
+    );
+    const annualNetVal = Number(annualNetSalary ?? computedNet * 12);
+    const resolvedPfMode = pfMode === "full_basic" ? "full_basic" : "cap";
 
     const detailsObj = {
       employeeCode: employeeCode || "",
@@ -134,14 +179,21 @@ export const addPayrollMember = async (req, res) => {
 
     const mergedAllowances = {
       ...(typeof allowances === "object" ? allowances : {}),
-      houseRentAllowance: Number(houseRentAllowance || allowances?.houseRentAllowance || 0),
+      houseRentAllowance: hraVal,
+      specialAllowance: specialVal,
+      employerPF: empPFVal,
+      grossMonthlySalary: grossVal,
+      monthlyGrossCTC: monthlyCTCVal,
+      annualCTC: annualCTCVal,
+      annualNetSalary: annualNetVal,
+      pfMode: resolvedPfMode,
       details: detailsObj,
     };
 
     const mergedDeductions = deductions || {
-      employeePF: Number(employeePF || 0),
-      professionalTax: Number(professionalTax || 0),
-      incomeTax: Number(incomeTax || 0),
+      employeePF: eePFVal,
+      professionalTax: ptVal,
+      incomeTax: itVal,
     };
 
     const { data: created, error } = await supabase
@@ -152,7 +204,7 @@ export const addPayrollMember = async (req, res) => {
           base_salary: salaryVal,
           allowances: mergedAllowances,
           deductions: mergedDeductions,
-          net_salary: Number(netSalary || salaryVal),
+          net_salary: computedNet,
           payslips: [],
         },
       ])
@@ -234,6 +286,13 @@ export const updatePayrollMember = async (req, res) => {
       bank,
       accountNumber,
       houseRentAllowance,
+      specialAllowance,
+      employerPF,
+      annualCTC,
+      monthlyGrossCTC,
+      grossMonthlySalary,
+      annualNetSalary,
+      pfMode,
       employeePF,
       professionalTax,
       incomeTax,
@@ -243,9 +302,33 @@ export const updatePayrollMember = async (req, res) => {
 
     const { data: existingMember } = await supabase
       .from("payroll_members")
-      .select("allowances")
+      .select("allowances, deductions")
       .eq("id", id)
       .maybeSingle();
+
+    const prevAllowances = existingMember?.allowances || {};
+    const prevDeductions = existingMember?.deductions || {};
+    const hraVal = Number(houseRentAllowance ?? allowances?.houseRentAllowance ?? prevAllowances.houseRentAllowance ?? 0);
+    const specialVal = Number(specialAllowance ?? allowances?.specialAllowance ?? prevAllowances.specialAllowance ?? 0);
+    const empPFVal = Number(employerPF ?? allowances?.employerPF ?? prevAllowances.employerPF ?? 0);
+    const grossVal = Number(grossMonthlySalary ?? salaryVal + hraVal + specialVal);
+    const monthlyCTCVal = Number(monthlyGrossCTC ?? grossVal + empPFVal);
+    const annualCTCVal = Number(annualCTC ?? monthlyCTCVal * 12);
+    const eePFVal = Number(employeePF ?? deductions?.employeePF ?? prevDeductions.employeePF ?? 0);
+    const ptVal = Number(professionalTax ?? deductions?.professionalTax ?? prevDeductions.professionalTax ?? 0);
+    const itVal = Number(incomeTax ?? deductions?.incomeTax ?? prevDeductions.incomeTax ?? 0);
+    const computedNet = Number(
+      netSalary !== undefined ? netSalary : Math.max(0, grossVal - (eePFVal + ptVal + itVal))
+    );
+    const annualNetVal = Number(annualNetSalary ?? computedNet * 12);
+    const resolvedPfMode =
+      pfMode !== undefined
+        ? pfMode === "full_basic"
+          ? "full_basic"
+          : "cap"
+        : prevAllowances.pfMode === "full_basic"
+          ? "full_basic"
+          : "cap";
 
     const detailsObj = {
       employeeCode: employeeCode || "",
@@ -255,29 +338,37 @@ export const updatePayrollMember = async (req, res) => {
       gender: gender || "Male",
       bank: bank || "",
       accountNumber: accountNumber || "",
-      name: existingMember?.allowances?.details?.name || "",
+      name: prevAllowances.details?.name || "",
     };
 
     const mergedAllowances = {
+      ...prevAllowances,
       ...(typeof allowances === "object" ? allowances : {}),
-      houseRentAllowance: Number(houseRentAllowance || allowances?.houseRentAllowance || 0),
+      houseRentAllowance: hraVal,
+      specialAllowance: specialVal,
+      employerPF: empPFVal,
+      grossMonthlySalary: grossVal,
+      monthlyGrossCTC: monthlyCTCVal,
+      annualCTC: annualCTCVal,
+      annualNetSalary: annualNetVal,
+      pfMode: resolvedPfMode,
       details: detailsObj,
     };
 
     const mergedDeductions = deductions || {
-      employeePF: Number(employeePF || 0),
-      professionalTax: Number(professionalTax || 0),
-      incomeTax: Number(incomeTax || 0),
+      employeePF: eePFVal,
+      professionalTax: ptVal,
+      incomeTax: itVal,
     };
 
     const updatePayload = {
       base_salary: salaryVal,
       allowances: mergedAllowances,
       deductions: mergedDeductions,
+      net_salary: computedNet,
       updated_at: new Date().toISOString(),
     };
 
-    if (netSalary !== undefined) updatePayload.net_salary = Number(netSalary);
     if (payslips !== undefined) updatePayload.payslips = payslips;
 
     const { data: updated, error } = await supabase

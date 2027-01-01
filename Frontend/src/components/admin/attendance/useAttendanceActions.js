@@ -129,10 +129,16 @@ export default function useAttendanceActions({ baseUrl, admin }) {
   }, [userKey]);
 
   const fetchReport = useCallback(
-    async (adminId, month, page = 1, limit = 10, workMode = "all") => {
+    async (adminId, rangeOrMonth, page = 1, limit = 10, workMode = "all") => {
       const adminParam = adminId && adminId !== "all" ? adminId : "";
       const modeParam = workMode && workMode !== "all" ? workMode : "";
-      const cacheKey = `attendance:report:${adminParam || "all"}:${month}:${page}:${limit}:${modeParam || "all"}`;
+      const isRangeObj = rangeOrMonth && typeof rangeOrMonth === "object";
+      const fromDate = isRangeObj ? String(rangeOrMonth.fromDate || "") : "";
+      const toDate = isRangeObj ? String(rangeOrMonth.toDate || "") : "";
+      const month = !isRangeObj ? String(rangeOrMonth || "") : "";
+      const rangeKey = isRangeObj ? `${fromDate}_${toDate}` : month;
+
+      const cacheKey = `attendance:report:${adminParam || "all"}:${rangeKey}:${page}:${limit}:${modeParam || "all"}`;
       const cached = getCache(cacheKey, userKey);
 
       if (cached) {
@@ -147,10 +153,15 @@ export default function useAttendanceActions({ baseUrl, admin }) {
       try {
         const params = new URLSearchParams({
           adminId: adminParam,
-          month,
           page: String(page),
           limit: String(limit),
         });
+        if (isRangeObj) {
+          params.set("fromDate", fromDate);
+          params.set("toDate", toDate);
+        } else if (month) {
+          params.set("month", month);
+        }
         if (modeParam) params.set("workMode", modeParam);
         const repRes = await axios.get(`${baseUrl}/report?${params.toString()}`);
         const report = repRes.data?.data || { logs: [], meta: {}, summary: {} };

@@ -12,9 +12,25 @@ const getTodayIST = () =>
     day: "2-digit",
   }).format(new Date());
 
-// -------- FETCH FULL MONTH DATA (LIVE FROM BACKEND) --------
-async function fetchFullMonth({ month, selected, workMode }) {
-  const params = new URLSearchParams({ month });
+const formatDateDMY = (dateStr) => {
+  const parts = String(dateStr || "").split("-");
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : String(dateStr || "");
+};
+
+const formatDateSlugDMY = (dateStr) => {
+  const parts = String(dateStr || "").split("-");
+  return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : String(dateStr || "");
+};
+
+// -------- FETCH ATTENDANCE RANGE DATA (LIVE FROM BACKEND) --------
+async function fetchFullRange({ fromDate, toDate, month, selected, workMode }) {
+  const params = new URLSearchParams();
+  if (fromDate && toDate) {
+    params.append("fromDate", fromDate);
+    params.append("toDate", toDate);
+  } else if (month) {
+    params.append("month", month);
+  }
   if (selected && selected !== "all") params.append("adminId", selected);
   if (workMode && workMode !== "all") params.append("workMode", workMode);
 
@@ -27,13 +43,17 @@ async function fetchFullMonth({ month, selected, workMode }) {
 }
 
 export default async function exportFullExcel({
-  month,
+  fromDate = "",
+  toDate = "",
+  month = "",
   staffList = [],
   selected,
   selectedOption,
   workMode = "all",
 }) {
-  const { logs, summary: backendSummary, meta } = await fetchFullMonth({
+  const { logs, summary: backendSummary, meta } = await fetchFullRange({
+    fromDate,
+    toDate,
     month,
     selected,
     workMode,
@@ -43,6 +63,14 @@ export default async function exportFullExcel({
     alert("No attendance logs found");
     return;
   }
+
+  const resolvedFrom = meta.fromDate || fromDate || "";
+  const resolvedTo = meta.toDate || toDate || "";
+  const rangeLabel =
+    meta.displayRange ||
+    (resolvedFrom && resolvedTo
+      ? `${formatDateDMY(resolvedFrom)} - ${formatDateDMY(resolvedTo)}`
+      : month);
 
   const todayIST = meta.today || getTodayIST();
   const generatedAtLabel = meta.generatedAt
@@ -180,7 +208,7 @@ export default async function exportFullExcel({
     sheet2Rows.push(
       { A: `Employee: ${s.name}` },
       { A: `Role: ${s.role}` },
-      { A: `Month: ${month}` },
+      { A: `Date Range: ${rangeLabel}` },
       { A: `Total Days: ${s.totalDays}` },
       { A: `Present Days: ${s.presentDays}` },
       { A: `WFO Days: ${s.wfoDays}` },
@@ -242,7 +270,7 @@ export default async function exportFullExcel({
       return {
         Name: getStaffName(day),
         Role: getRole(sid, day.adminId?.role),
-        Date: day.date,
+        Date: formatDateDMY(day.date),
         Status: day.status || sum.status,
         "Work Mode":
           dayWorkMode === "WFH"
@@ -289,6 +317,10 @@ export default async function exportFullExcel({
     .replace(/[^a-zA-Z0-9._-]/g, "_")
     .replace(/_+/g, "_");
   const modeSuffix = workMode && workMode !== "all" ? `-${workMode}` : "";
-  const fileName = `Attendance-Report-${selected === "all" ? "All" : safeLabel}${modeSuffix}-${month}.xlsx`;
+  const fileRange =
+    resolvedFrom && resolvedTo
+      ? `${formatDateSlugDMY(resolvedFrom)}_to_${formatDateSlugDMY(resolvedTo)}`
+      : month;
+  const fileName = `Attendance-Report-${selected === "all" ? "All" : safeLabel}${modeSuffix}-${fileRange}.xlsx`;
   writeFile(wb, fileName);
 }

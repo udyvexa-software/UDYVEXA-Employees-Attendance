@@ -15,6 +15,16 @@ import {
   Home,
   Loader2,
 } from "lucide-react";
+import DatePicker from "react-datepicker";
+import "react-datepicker/dist/react-datepicker.css";
+
+const toLocalISODate = (date) => {
+  if (!(date instanceof Date) || isNaN(date.getTime())) return "";
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
 
 import StatusBadge from "./StatusBadge";
 import { safeDate } from "./normalizeTimestamp";
@@ -68,13 +78,17 @@ export default function SupremeView({
   refreshing = false,
 }) {
   const [selected, setSelected] = useState("all");
-  const [month, setMonth] = useState(() => {
+  const [fromDate, setFromDate] = useState(() => {
     const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    return new Date(d.getFullYear(), d.getMonth(), 1);
   });
+  const [toDate, setToDate] = useState(() => new Date());
   const [workModeFilter, setWorkModeFilter] = useState("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [exporting, setExporting] = useState(false);
+
+  const fromDateStr = toLocalISODate(fromDate);
+  const toDateStr = toLocalISODate(toDate);
 
   useEffect(() => {
     if (
@@ -90,16 +104,16 @@ export default function SupremeView({
 
   // Fetch report with page and 10 records per page limit
   useEffect(() => {
-    if (month) {
+    if (fromDateStr && toDateStr && fromDateStr <= toDateStr) {
       fetchReport(
         selected === "all" ? "" : selected,
-        month,
+        { fromDate: fromDateStr, toDate: toDateStr },
         currentPage,
         10,
         workModeFilter
       );
     }
-  }, [selected, month, currentPage, workModeFilter, fetchReport]);
+  }, [selected, fromDateStr, toDateStr, currentPage, workModeFilter, fetchReport]);
 
   const handleStaffChange = (option) => {
     const val = option ? option.value : "all";
@@ -107,8 +121,21 @@ export default function SupremeView({
     setCurrentPage(1);
   };
 
-  const handleMonthChange = (e) => {
-    setMonth(e.target.value);
+  const handleFromDateChange = (date) => {
+    if (!date) return;
+    setFromDate(date);
+    if (toDate && date > toDate) {
+      setToDate(date);
+    }
+    setCurrentPage(1);
+  };
+
+  const handleToDateChange = (date) => {
+    if (!date) return;
+    setToDate(date);
+    if (fromDate && date < fromDate) {
+      setFromDate(date);
+    }
     setCurrentPage(1);
   };
 
@@ -221,8 +248,12 @@ export default function SupremeView({
   }, [options, selected]);
 
   const handleExport = async () => {
-    if (!month) {
-      alert("Select month first");
+    if (!fromDateStr || !toDateStr) {
+      alert("Please select both From Date and To Date");
+      return;
+    }
+    if (fromDateStr > toDateStr) {
+      alert("From Date cannot be after To Date");
       return;
     }
     if (exporting) return;
@@ -230,7 +261,8 @@ export default function SupremeView({
     try {
       setExporting(true);
       await exportFullExcel({
-        month,
+        fromDate: fromDateStr,
+        toDate: toDateStr,
         staffList,
         selected,
         selectedOption,
@@ -364,15 +396,39 @@ export default function SupremeView({
                 />
               </div>
 
-              {/* Month Picker Pill */}
-              <div className="flex items-center bg-slate-50/70 hover:bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200 w-full sm:w-auto transition-all shadow-2xs">
-                <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-                <input
-                  type="month"
-                  value={month}
-                  onChange={handleMonthChange}
-                  className="bg-transparent outline-none ml-2 text-xs sm:text-sm text-slate-700 font-medium cursor-pointer w-full"
-                />
+              {/* From Date - To Date Picker Pills (DD/MM/YYYY) */}
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+                <div className="flex items-center bg-slate-50/70 hover:bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 w-full sm:w-[155px] transition-all shadow-2xs relative z-40">
+                  <Calendar className="w-4 h-4 text-slate-400 shrink-0 mr-2" />
+                  <DatePicker
+                    selected={fromDate}
+                    onChange={handleFromDateChange}
+                    selectsStart
+                    startDate={fromDate}
+                    endDate={toDate}
+                    maxDate={toDate || undefined}
+                    dateFormat="dd/MM/yyyy"
+                    placeholderText="From DD/MM/YYYY"
+                    popperClassName="!z-50"
+                    className="bg-transparent outline-none text-xs sm:text-sm text-slate-700 font-medium cursor-pointer w-full"
+                  />
+                </div>
+                <span className="hidden sm:inline text-xs font-semibold text-slate-400">to</span>
+                <div className="flex items-center bg-slate-50/70 hover:bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 w-full sm:w-[155px] transition-all shadow-2xs relative z-30">
+                  <Calendar className="w-4 h-4 text-slate-400 shrink-0 mr-2" />
+                  <DatePicker
+                    selected={toDate}
+                    onChange={handleToDateChange}
+                    selectsEnd
+                    startDate={fromDate}
+                    endDate={toDate}
+                    minDate={fromDate || undefined}
+                    dateFormat="dd/MM/yyyy"
+                    placeholderText="To DD/MM/YYYY"
+                    popperClassName="!z-50"
+                    className="bg-transparent outline-none text-xs sm:text-sm text-slate-700 font-medium cursor-pointer w-full"
+                  />
+                </div>
               </div>
 
               {/* Work Mode Filter */}

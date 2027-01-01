@@ -31,12 +31,22 @@ const INITIAL_FORM_DATA = {
   gender: "Male",
   bank: "",
   accountNumber: "",
+  annualCTC: "",
+  pfMode: "cap",
   basicSalary: "",
   houseRentAllowance: "",
+  specialAllowance: "",
+  employerPF: "",
   employeePF: "",
   professionalTax: "",
   incomeTax: "",
 };
+
+const QUICK_CTC_PACKAGES = [
+  { label: "3.6 LPA", amount: 360000 },
+  { label: "4.5 LPA", amount: 450000 },
+  { label: "6.0 LPA", amount: 600000 },
+];
 
 const STEPS = [
   { id: 0, key: "identity", label: "Staff & Identity", shortLabel: "Identity", icon: UserCheck },
@@ -88,31 +98,19 @@ const CurrencyField = ({
         : "focus-within:border-[#018ffc] focus-within:ring-[#018ffc]/15";
 
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <label htmlFor={id} className="text-xs font-semibold text-slate-700">
-          {label}
-        </label>
-        {presets.length > 0 && (
-          <div className="flex items-center gap-1 flex-wrap justify-end">
-            {presets.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={preset.onApply}
-                className="px-2 py-0.5 text-[10px] font-semibold rounded-md bg-slate-100 hover:bg-sky-50 text-slate-600 hover:text-[#005bb5] border border-slate-200/80 hover:border-sky-200 transition-colors cursor-pointer"
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+    <div className="flex flex-col min-w-0">
+      <label
+        htmlFor={id}
+        title={label}
+        className="block text-xs font-semibold text-slate-700 leading-5 truncate mb-1.5"
+      >
+        {label}
+      </label>
 
       <div
         className={`flex items-center h-11 bg-white border border-slate-200 rounded-xl overflow-hidden transition-all focus-within:ring-4 ${ringClass}`}
       >
-        <span className="px-3.5 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-500 text-sm font-semibold select-none">
+        <span className="px-3.5 h-full flex items-center bg-slate-50 border-r border-slate-200 text-slate-500 text-sm font-semibold select-none shrink-0">
           ₹
         </span>
         <input
@@ -128,7 +126,22 @@ const CurrencyField = ({
         />
       </div>
 
-      {hint && <p className="text-[11px] text-slate-400">{hint}</p>}
+      {presets.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap mt-2">
+          {presets.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={preset.onApply}
+              className="px-2 py-0.5 text-[10px] font-semibold whitespace-nowrap rounded-md bg-white hover:bg-sky-50 text-slate-600 hover:text-[#005bb5] border border-slate-200/90 hover:border-sky-200 transition-colors cursor-pointer shadow-2xs"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {hint && <p className="text-[11px] text-slate-400 mt-1.5">{hint}</p>}
     </div>
   );
 };
@@ -213,14 +226,24 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
   const financials = useMemo(() => {
     const basic = Math.max(0, Number(formData.basicSalary) || 0);
     const hra = Math.max(0, Number(formData.houseRentAllowance) || 0);
+    const special = Math.max(0, Number(formData.specialAllowance) || 0);
+    const employerPF = Math.max(0, Number(formData.employerPF) || 0);
     const pf = Math.max(0, Number(formData.employeePF) || 0);
     const pt = Math.max(0, Number(formData.professionalTax) || 0);
     const it = Math.max(0, Number(formData.incomeTax) || 0);
 
-    const gross = basic + hra;
-    const totalDeductions = pf + pt + it;
-    const net = Math.max(0, gross - totalDeductions);
+    const gross = basic + hra + special; // Gross Monthly Salary (A)
+    const computedMonthlyCTC = gross + employerPF; // A + B
+    const enteredAnnualCTC = Math.max(0, Number(formData.annualCTC) || 0);
+    const annualCTC = enteredAnnualCTC > 0 ? enteredAnnualCTC : computedMonthlyCTC * 12;
+    const monthlyGrossCTC = Math.round(annualCTC / 12);
+    const totalDeductions = pf + pt + it; // Total Deductions (C)
+    const net = Math.max(0, gross - totalDeductions); // Monthly Net In-Hand (A - C)
     const annualGross = gross * 12;
+    const annualNet = net * 12;
+    const balanceRemaining = Math.round(monthlyGrossCTC - (basic + hra + employerPF));
+    const ctcMismatch =
+      enteredAnnualCTC > 0 && Math.abs(computedMonthlyCTC - monthlyGrossCTC) > 1;
     const totalFlow = gross + totalDeductions;
     const takeHomeRatio = gross > 0 ? Math.min(100, Math.round((net / gross) * 100)) : 0;
     const deductionBarPct = totalFlow > 0 ? Math.round((totalDeductions / totalFlow) * 100) : 0;
@@ -228,17 +251,84 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
     return {
       basic,
       hra,
+      special,
+      employerPF,
       pf,
       pt,
       it,
       gross,
+      computedMonthlyCTC,
+      enteredAnnualCTC,
+      annualCTC,
+      monthlyGrossCTC,
       totalDeductions,
       net,
       annualGross,
+      annualNet,
+      balanceRemaining,
+      ctcMismatch,
       takeHomeRatio,
       deductionBarPct,
     };
   }, [formData]);
+
+  const applyCTCBreakup = (annualAmount, mode = formData.pfMode || "cap") => {
+    const cleanAnnual = Math.max(0, Number(annualAmount) || 0);
+    const monthlyCTC = cleanAnnual / 12;
+    const basic = Math.round(monthlyCTC * 0.5);
+    const hra = Math.round(basic * 0.4); // 40% non-metro standard (Hyderabad)
+    const pfValue =
+      mode === "full_basic"
+        ? Math.round(basic * 0.12)
+        : Math.min(1800, Math.round(basic * 0.12));
+    const special = Math.max(0, Math.round(monthlyCTC - basic - hra - pfValue));
+    const gross = basic + hra + special;
+    const pt = gross > 20000 ? 200 : 0; // Telangana slab
+
+    if (submitError) setSubmitError("");
+    setFormData((prev) => ({
+      ...prev,
+      annualCTC: String(cleanAnnual),
+      pfMode: mode,
+      basicSalary: String(basic),
+      houseRentAllowance: String(hra),
+      specialAllowance: String(special),
+      employerPF: String(pfValue),
+      employeePF: String(pfValue),
+      professionalTax: String(pt),
+      incomeTax: prev.incomeTax !== "" ? prev.incomeTax : "0",
+    }));
+  };
+
+  const handlePfModeChange = (mode) => {
+    const basic = Math.max(0, Number(formData.basicSalary) || 0);
+    const nextPF =
+      basic > 0
+        ? mode === "full_basic"
+          ? Math.round(basic * 0.12)
+          : Math.min(1800, Math.round(basic * 0.12))
+        : 0;
+    const enteredMonthlyCTC = (Math.max(0, Number(formData.annualCTC) || 0)) / 12;
+    const hra = Math.max(0, Number(formData.houseRentAllowance) || 0);
+    const nextSpecial =
+      enteredMonthlyCTC > 0 && basic > 0
+        ? Math.max(0, Math.round(enteredMonthlyCTC - basic - hra - nextPF))
+        : formData.specialAllowance;
+    const nextGross = basic + hra + Number(nextSpecial || 0);
+
+    setFormData((prev) => ({
+      ...prev,
+      pfMode: mode,
+      ...(basic > 0
+        ? {
+            employerPF: String(nextPF),
+            employeePF: String(nextPF),
+            specialAllowance: String(nextSpecial),
+            professionalTax: String(nextGross > 20000 ? 200 : 0),
+          }
+        : {}),
+    }));
+  };
 
   const panValid = PAN_REGEX.test(formData.pan.trim());
   const uanDigits = formData.uan.replace(/\D/g, "");
@@ -294,8 +384,15 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
       ...formData,
       pan: formData.pan.trim().toUpperCase(),
       uan: uanDigits,
+      annualCTC: financials.annualCTC,
+      monthlyGrossCTC: financials.computedMonthlyCTC || financials.monthlyGrossCTC,
+      grossMonthlySalary: financials.gross,
+      annualNetSalary: financials.annualNet,
+      pfMode: formData.pfMode === "full_basic" ? "full_basic" : "cap",
       basicSalary: financials.basic,
       houseRentAllowance: financials.hra,
+      specialAllowance: financials.special,
+      employerPF: financials.employerPF,
       employeePF: financials.pf,
       professionalTax: financials.pt,
       incomeTax: financials.it,
@@ -838,28 +935,110 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
 
                 {/* STEP 3: COMPENSATION & TAX */}
                 {activeStep === 2 && (
-                  <div className="space-y-5">
-                    {/* Monthly Earnings Card */}
-                    <div className="p-4 sm:p-5 rounded-2xl border border-emerald-200/70 bg-emerald-50/30 space-y-4">
-                      <div className="flex items-center justify-between">
+                  <div className="space-y-4">
+                    {/* 1. Annual & Monthly CTC Overview */}
+                    <div className="p-4 sm:p-5 rounded-2xl border border-sky-200/80 bg-sky-50/40 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-sky-200/60">
                         <div className="flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
-                            Monthly Earnings (+)
+                          <span className="w-2 h-2 rounded-full bg-[#018ffc]" />
+                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#004494]">
+                            1. Annual &amp; Monthly CTC Overview
                           </h3>
                         </div>
-                        <span className="text-xs font-bold text-emerald-700 tabular-nums">
-                          Gross: {formatINR(financials.gross)}
+                        <span className="text-xs font-bold text-[#005bb5] tabular-nums">
+                          Monthly Gross CTC: {formatINR(financials.monthlyGrossCTC)}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                        <CurrencyField
+                          id="annual-ctc"
+                          label="Annual CTC (Cost to Company)"
+                          accent="sky"
+                          value={formData.annualCTC}
+                          onChange={(val) => updateField("annualCTC", val)}
+                          presets={[
+                            ...QUICK_CTC_PACKAGES.map((pkg) => ({
+                              label: pkg.label,
+                              onApply: () => applyCTCBreakup(pkg.amount),
+                            })),
+                            {
+                              label: "Auto-Fill Breakup",
+                              onApply: () =>
+                                applyCTCBreakup(financials.enteredAnnualCTC || 450000),
+                            },
+                          ]}
+                        />
+
+                        <div className="flex flex-col min-w-0">
+                          <span className="block text-xs font-semibold text-slate-700 leading-5 mb-1.5">
+                            PF Calculation Mode
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5 p-1 h-11 rounded-xl bg-white border border-slate-200">
+                            <button
+                              type="button"
+                              onClick={() => handlePfModeChange("cap")}
+                              className={`rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                formData.pfMode !== "full_basic"
+                                  ? "bg-[#018ffc] text-white shadow-xs"
+                                  : "text-slate-600 hover:bg-slate-50"
+                              }`}
+                            >
+                              ₹1,800 Cap
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePfModeChange("full_basic")}
+                              className={`rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                formData.pfMode === "full_basic"
+                                  ? "bg-[#018ffc] text-white shadow-xs"
+                                  : "text-slate-600 hover:bg-slate-50"
+                              }`}
+                            >
+                              12% Full Basic
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-2">
+                            {formData.pfMode === "full_basic"
+                              ? "Applies 12% of full Basic to both Employee & Employer PF."
+                              : "Telangana corporate norm: statutory PF cap of ₹1,800/mo each."}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 2. Detailed Salary Structure (Earnings A + Employer PF B) */}
+                    <div className="p-4 sm:p-5 rounded-2xl border border-emerald-200/70 bg-emerald-50/30 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-200/60">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                          <h3 className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">
+                            2. Detailed Salary Structure (A + B)
+                          </h3>
+                        </div>
+                        <span className="text-xs font-bold text-emerald-700 tabular-nums">
+                          Gross (A): {formatINR(financials.gross)}/mo · {formatINR(financials.annualGross)}/yr
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                         <CurrencyField
                           id="basic-salary"
                           label="Basic Salary"
                           accent="emerald"
                           value={formData.basicSalary}
                           onChange={(val) => updateField("basicSalary", val)}
+                          hint={`Annual: ${formatINR(financials.basic * 12)} · 50% of CTC`}
+                          presets={[
+                            {
+                              label: "50% CTC",
+                              onApply: () =>
+                                updateField(
+                                  "basicSalary",
+                                  String(Math.round(financials.monthlyGrossCTC * 0.5))
+                                ),
+                            },
+                          ]}
                         />
                         <CurrencyField
                           id="house-rent-allowance"
@@ -867,6 +1046,7 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                           accent="emerald"
                           value={formData.houseRentAllowance}
                           onChange={(val) => updateField("houseRentAllowance", val)}
+                          hint={`Annual: ${formatINR(financials.hra * 12)} · Hyderabad non-metro`}
                           presets={[
                             {
                               label: "40% Basic",
@@ -886,31 +1066,120 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                             },
                           ]}
                         />
+                        <CurrencyField
+                          id="special-allowance"
+                          label="Special / Conveyance Allowance"
+                          accent="emerald"
+                          value={formData.specialAllowance}
+                          onChange={(val) => updateField("specialAllowance", val)}
+                          hint={`Annual: ${formatINR(financials.special * 12)} · Balancing component`}
+                          presets={[
+                            {
+                              label: "Auto-Balance",
+                              onApply: () =>
+                                updateField(
+                                  "specialAllowance",
+                                  String(Math.max(0, financials.balanceRemaining))
+                                ),
+                            },
+                          ]}
+                        />
+                        <CurrencyField
+                          id="employer-pf"
+                          label="Employer's Contribution to PF (B)"
+                          accent="emerald"
+                          value={formData.employerPF}
+                          onChange={(val) => updateField("employerPF", val)}
+                          hint={`Annual: ${formatINR(financials.employerPF * 12)} · Part of CTC`}
+                          presets={[
+                            {
+                              label: "₹1,800 Cap",
+                              onApply: () => updateField("employerPF", "1800"),
+                            },
+                            {
+                              label: "12% Basic",
+                              onApply: () =>
+                                updateField(
+                                  "employerPF",
+                                  String(Math.round(financials.basic * 0.12))
+                                ),
+                            },
+                          ]}
+                        />
                       </div>
+
+                      {/* Structure Totals Strip */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-emerald-200/60 text-xs tabular-nums">
+                        <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-emerald-200/70">
+                          <span className="font-semibold text-slate-700">Gross Monthly Salary (A)</span>
+                          <span className="font-extrabold text-emerald-700">
+                            {formatINR(financials.gross)} <span className="text-[10px] font-medium text-slate-400">({formatINR(financials.annualGross)}/yr)</span>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-sky-50 border border-sky-200/80">
+                          <span className="font-semibold text-[#004494]">Total CTC (A + B)</span>
+                          <span className="font-extrabold text-[#005bb5]">
+                            {formatINR(financials.computedMonthlyCTC)} <span className="text-[10px] font-medium text-slate-500">({formatINR(financials.computedMonthlyCTC * 12)}/yr)</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {financials.balanceRemaining < 0 && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                          <span>
+                            Basic + HRA + Employer PF exceeds Monthly Gross CTC ({formatINR(financials.monthlyGrossCTC)}). Adjust values or Annual CTC.
+                          </span>
+                        </div>
+                      )}
+                      {financials.ctcMismatch && financials.balanceRemaining >= 0 && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex items-center justify-between gap-2">
+                          <span>
+                            Current A + B ({formatINR(financials.computedMonthlyCTC)}/mo) differs from entered Monthly CTC ({formatINR(financials.monthlyGrossCTC)}/mo).
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateField(
+                                "specialAllowance",
+                                String(Math.max(0, financials.balanceRemaining))
+                              )
+                            }
+                            className="px-2 py-1 rounded-md bg-amber-600 text-white font-semibold shrink-0 cursor-pointer hover:bg-amber-700"
+                          >
+                            Balance
+                          </button>
+                        </div>
+                      )}
                     </div>
 
-                    {/* Monthly Deductions Card */}
+                    {/* 3. Monthly Deductions (C) */}
                     <div className="p-4 sm:p-5 rounded-2xl border border-rose-200/70 bg-rose-50/30 space-y-4">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-rose-200/60">
                         <div className="flex items-center gap-2">
                           <span className="w-2 h-2 rounded-full bg-rose-500" />
                           <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
-                            Statutory Deductions (-)
+                            3. Monthly Deductions (C)
                           </h3>
                         </div>
                         <span className="text-xs font-bold text-rose-700 tabular-nums">
-                          Total: {formatINR(financials.totalDeductions)}
+                          Total (C): {formatINR(financials.totalDeductions)}/mo · {formatINR(financials.totalDeductions * 12)}/yr
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start">
                         <CurrencyField
                           id="employee-pf"
-                          label="Employee PF"
+                          label="Employee's PF Contribution"
                           accent="rose"
                           value={formData.employeePF}
                           onChange={(val) => updateField("employeePF", val)}
+                          hint={`Annual: ${formatINR(financials.pf * 12)}`}
                           presets={[
+                            {
+                              label: "₹1,800 Cap",
+                              onApply: () => updateField("employeePF", "1800"),
+                            },
                             {
                               label: "12% Basic",
                               onApply: () =>
@@ -919,18 +1188,15 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                                   String(Math.round(financials.basic * 0.12))
                                 ),
                             },
-                            {
-                              label: "₹1,800 Cap",
-                              onApply: () => updateField("employeePF", "1800"),
-                            },
                           ]}
                         />
                         <CurrencyField
                           id="professional-tax"
-                          label="Professional Tax"
+                          label="Professional Tax (PT)"
                           accent="rose"
                           value={formData.professionalTax}
                           onChange={(val) => updateField("professionalTax", val)}
+                          hint={`Annual: ${formatINR(financials.pt * 12)} · TG slab > ₹20k`}
                           presets={[
                             {
                               label: "₹200 Std",
@@ -944,7 +1210,41 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                           accent="rose"
                           value={formData.incomeTax}
                           onChange={(val) => updateField("incomeTax", val)}
+                          hint={`Annual: ${formatINR(financials.it * 12)} · New Regime`}
                         />
+                      </div>
+                    </div>
+
+                    {/* 4. Final Take-Home Summary & Statutory Note */}
+                    <div className="p-4 sm:p-5 rounded-2xl border border-slate-200/90 bg-white space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums">
+                        <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                            Monthly Net In-Hand (A − C)
+                          </p>
+                          <p className="text-xl font-black text-emerald-900 mt-0.5">
+                            {formatINR(financials.net)}
+                          </p>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200/80">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-[#005bb5]">
+                            Annual Net In-Hand Salary
+                          </p>
+                          <p className="text-xl font-black text-[#003d82] mt-0.5">
+                            {formatINR(financials.annualNet)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="p-3 rounded-xl bg-slate-50 border-l-4 border-[#018ffc] text-[11px] leading-relaxed text-slate-600">
+                        <p>
+                          <strong className="text-slate-800">Statutory Note:</strong>{" "}
+                          Uses the statutory PF ceiling cap of ₹1,800/month and Telangana Professional Tax of ₹200/month (for Gross &gt; ₹20,000/month). Income Tax (TDS) is ₹0 under the New Tax Regime rebate (up to ₹12 Lakh).
+                        </p>
+                        <p className="mt-1">
+                          <strong className="text-slate-800">Variations:</strong>{" "}
+                          Calculating PF at 12% of full Basic instead of capping at ₹1,800 lowers monthly in-hand (e.g., −₹900/mo on a 4.5 LPA package). Gratuity (~4.81% of Basic) or variable pay carved inside CTC further reduces fixed take-home.
+                        </p>
                       </div>
                     </div>
                   </div>
@@ -1053,7 +1353,10 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
-                      Annualized Gross: <span className="text-slate-200 font-semibold">{formatINR(financials.annualGross)}</span>
+                      Annual Net In-Hand: <span className="text-emerald-300 font-semibold">{formatINR(financials.annualNet)}</span>
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                      Annual CTC: <span className="text-slate-200 font-semibold">{formatINR(financials.annualCTC)}</span>
                     </p>
                   </div>
 
@@ -1076,21 +1379,33 @@ const AddMemberModal = ({ isOpen, onClose, onMemberAdded }) => {
                       />
                     </div>
                     <div className="flex justify-between text-[10px] text-slate-400 tabular-nums">
-                      <span>Gross {formatINR(financials.gross)}</span>
-                      <span>Deductions {formatINR(financials.totalDeductions)}</span>
+                      <span>Gross (A) {formatINR(financials.gross)}</span>
+                      <span>Ded. (C) {formatINR(financials.totalDeductions)}</span>
                     </div>
                   </div>
 
                   {/* Mini Line-Item Ledger */}
                   <div className="pt-2 border-t border-slate-800/90 space-y-1.5 text-xs tabular-nums">
                     <div className="flex justify-between text-slate-300">
-                      <span>Basic + HRA</span>
+                      <span>Basic + HRA + Special (A)</span>
                       <span className="font-semibold text-emerald-400">
                         +{formatINR(financials.gross)}
                       </span>
                     </div>
                     <div className="flex justify-between text-slate-400">
-                      <span>PF / PT / TDS</span>
+                      <span>Employer PF (B)</span>
+                      <span className="font-semibold text-sky-400">
+                        {formatINR(financials.employerPF)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-400">
+                      <span>Total CTC (A + B)</span>
+                      <span className="font-semibold text-slate-200">
+                        {formatINR(financials.computedMonthlyCTC)}/mo
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-400">
+                      <span>PF / PT / TDS (C)</span>
                       <span className="font-semibold text-rose-400">
                         -{formatINR(financials.totalDeductions)}
                       </span>

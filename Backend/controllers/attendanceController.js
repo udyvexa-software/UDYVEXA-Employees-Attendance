@@ -343,6 +343,49 @@ export const getMyAttendance = async (req, res) => {
 /* ------------------------------------------------------------------
    GET /api/attendance/report (Supreme)
 ------------------------------------------------------------------- */
+const isValidDateStr = (val) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(val || ""))) return false;
+  const [y, m, d] = String(val).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+};
+
+const formatDateDMY = (dateStr) => {
+  const parts = String(dateStr || "").split("-");
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : String(dateStr || "");
+};
+
+const resolveDateRange = ({ fromDate, toDate, month } = {}) => {
+  const cleanFrom = typeof fromDate === "string" ? fromDate.trim() : "";
+  const cleanTo = typeof toDate === "string" ? toDate.trim() : "";
+  const cleanMonth = typeof month === "string" ? month.trim() : "";
+
+  if (cleanFrom || cleanTo) {
+    if (!isValidDateStr(cleanFrom) || !isValidDateStr(cleanTo)) {
+      return { error: "Valid fromDate and toDate required (YYYY-MM-DD)" };
+    }
+    if (cleanFrom > cleanTo) {
+      return { error: "fromDate cannot be after toDate" };
+    }
+    return {
+      rangeStart: cleanFrom,
+      rangeEnd: cleanTo,
+      month: cleanFrom.slice(0, 7) === cleanTo.slice(0, 7) ? cleanFrom.slice(0, 7) : "",
+    };
+  }
+
+  if (cleanMonth && /^\d{4}-\d{2}$/.test(cleanMonth)) {
+    const { monthStart, monthEnd } = getMonthBounds(cleanMonth);
+    return { rangeStart: monthStart, rangeEnd: monthEnd, month: cleanMonth };
+  }
+
+  return { error: "Valid fromDate & toDate (YYYY-MM-DD) or month (YYYY-MM) required" };
+};
+
 export const getReport = async (req, res) => {
   try {
     const callerRole = req.admin?.role || req.admin?.roleName || null;
@@ -351,9 +394,12 @@ export const getReport = async (req, res) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const { adminId, month, page = 1, limit = 10, workMode } = req.query;
-    if (!month || !/^\d{4}-\d{2}$/.test(String(month)))
-      return res.status(400).json({ message: "Valid month required (YYYY-MM)" });
+    const { adminId, month, fromDate, toDate, page = 1, limit = 10, workMode } = req.query;
+    const range = resolveDateRange({ fromDate, toDate, month });
+    if (range.error) {
+      return res.status(400).json({ message: range.error });
+    }
+    const { rangeStart, rangeEnd } = range;
 
     const workModeFilter = normalizeWorkMode(workMode);
     const PAGE_SIZE = Math.max(1, Number(limit) || 10);
@@ -368,7 +414,8 @@ export const getReport = async (req, res) => {
       let filteredQuery = supabase
         .from("attendances")
         .select("*, admin:admins(id, name, email)")
-        .like("date", `${month}%`);
+        .gte("date", rangeStart)
+        .lte("date", rangeEnd);
       if (adminId && adminId !== "all") {
         filteredQuery = filteredQuery.eq("admin_id", adminId);
       }
@@ -385,8 +432,9 @@ export const getReport = async (req, res) => {
     } else {
       let query = supabase
         .from("attendances")
-        .select("*, admin:admins(id, name, email)", { count: "exact" });
-      query = query.like("date", `${month}%`);
+        .select("*, admin:admins(id, name, email)", { count: "exact" })
+        .gte("date", rangeStart)
+        .lte("date", rangeEnd);
 
       if (adminId && adminId !== "all") {
         query = query.eq("admin_id", adminId);
@@ -402,11 +450,12 @@ export const getReport = async (req, res) => {
       total = typeof count === "number" ? count : docs.length;
     }
 
-    // Fetch full-month status/logs for accurate summary counts across all pages
+    // Fetch full-range status/logs for accurate summary counts across all pages
     let summaryQuery = supabase
       .from("attendances")
       .select("date, status, work_mode, logs")
-      .like("date", `${month}%`);
+      .gte("date", rangeStart)
+      .lte("date", rangeEnd);
     if (adminId && adminId !== "all") {
       summaryQuery = summaryQuery.eq("admin_id", adminId);
     }
@@ -415,7 +464,8 @@ export const getReport = async (req, res) => {
       let fallbackSummaryQuery = supabase
         .from("attendances")
         .select("date, status, logs")
-        .like("date", `${month}%`);
+        .gte("date", rangeStart)
+        .lte("date", rangeEnd);
       if (adminId && adminId !== "all") {
         fallbackSummaryQuery = fallbackSummaryQuery.eq("admin_id", adminId);
       }
@@ -794,7 +844,7 @@ const listDateStringsInclusive = (startStr, endStr) => {
   return dates;
 };
 
-const fetchAllAttendanceRowsForMonth = async (month, adminId) => {
+const fetchAllAttendanceRowsForRange = async ({ rangeStart, rangeEnd, adminId }) => {
   const PAGE = 1000;
   let offset = 0;
   const allRows = [];
@@ -803,7 +853,8 @@ const fetchAllAttendanceRowsForMonth = async (month, adminId) => {
     let query = supabase
       .from("attendances")
       .select("*, admin:admins(id, name, email, role)")
-      .like("date", `${month}%`)
+      .gte("date", rangeStart)
+      .lte("date", rangeEnd)
       .order("date", { ascending: true })
       .order("id", { ascending: true })
       .range(offset, offset + PAGE - 1);
@@ -824,26 +875,34 @@ const fetchAllAttendanceRowsForMonth = async (month, adminId) => {
 };
 
 export const buildMonthlyAttendanceExport = async ({
-  month,
+  fromDate = "",
+  toDate = "",
+  month = "",
   adminId = "all",
   workMode = "",
   now = new Date(),
 }) => {
-  const { monthStart, monthEnd } = getMonthBounds(month);
+  const range = resolveDateRange({ fromDate, toDate, month });
+  if (range.error) {
+    const err = new Error(range.error);
+    err.statusCode = 400;
+    throw err;
+  }
+  const { rangeStart, rangeEnd } = range;
   const todayIST = getISTDateString(now);
-  const effectiveEnd = monthEnd < todayIST ? monthEnd : todayIST;
+  const effectiveEnd = rangeEnd < todayIST ? rangeEnd : todayIST;
   const workModeFilter = normalizeWorkMode(workMode);
   const filterByAdmin = Boolean(adminId && adminId !== "all");
 
   // Fetch attendances, approved leaves, holidays, and admins in parallel
-  const attendancePromise = fetchAllAttendanceRowsForMonth(month, adminId);
+  const attendancePromise = fetchAllAttendanceRowsForRange({ rangeStart, rangeEnd, adminId });
 
   let leavesQuery = supabase
     .from("leaves")
     .select("id, user_id, leave_type, reason, start_date, end_date, status")
     .eq("status", "approved")
-    .lte("start_date", `${monthEnd}T23:59:59.999Z`)
-    .gte("end_date", `${monthStart}T00:00:00.000Z`);
+    .lte("start_date", `${rangeEnd}T23:59:59.999Z`)
+    .gte("end_date", `${rangeStart}T00:00:00.000Z`);
   if (filterByAdmin) {
     leavesQuery = leavesQuery.eq("user_id", adminId);
   }
@@ -851,8 +910,8 @@ export const buildMonthlyAttendanceExport = async ({
   const holidaysQuery = supabase
     .from("holidays")
     .select("id, title, date")
-    .gte("date", `${monthStart}T00:00:00.000Z`)
-    .lte("date", `${monthEnd}T23:59:59.999Z`);
+    .gte("date", `${rangeStart}T00:00:00.000Z`)
+    .lte("date", `${rangeEnd}T23:59:59.999Z`);
 
   let adminsQuery = supabase
     .from("admins")
@@ -894,7 +953,7 @@ export const buildMonthlyAttendanceExport = async ({
   const holidayMap = new Map();
   for (const h of holidaysRes.data || []) {
     const dk = toDateKeyUTCOrIST(h.date);
-    if (dk && dk >= monthStart && dk <= monthEnd) {
+    if (dk && dk >= rangeStart && dk <= rangeEnd) {
       holidayMap.set(dk, h.title || "Holiday");
     }
   }
@@ -923,8 +982,8 @@ export const buildMonthlyAttendanceExport = async ({
     const lvStart = toDateKeyUTCOrIST(lv.start_date);
     const lvEnd = toDateKeyUTCOrIST(lv.end_date) || lvStart;
     if (!lvStart) continue;
-    const clampedStart = lvStart < monthStart ? monthStart : lvStart;
-    const clampedEnd = lvEnd > monthEnd ? monthEnd : lvEnd;
+    const clampedStart = lvStart < rangeStart ? rangeStart : lvStart;
+    const clampedEnd = lvEnd > rangeEnd ? rangeEnd : lvEnd;
     for (const d of listDateStringsInclusive(clampedStart, clampedEnd)) {
       if (!isSundayDateStr(d) && !holidayMap.has(d)) {
         leaveByAdminDate.set(`${sid}::${d}`, {
@@ -973,9 +1032,9 @@ export const buildMonthlyAttendanceExport = async ({
     const dojDate = toDateKeyUTCOrIST(adm.doj);
     const earliestLogDate = earliestLogByAdmin.get(sid) || "";
 
-    let startDate = monthStart;
+    let startDate = rangeStart;
     if (createdDate && createdDate > startDate) startDate = createdDate;
-    if (dojDate && dojDate >= monthStart && dojDate <= monthEnd && dojDate > startDate) {
+    if (dojDate && dojDate >= rangeStart && dojDate <= rangeEnd && dojDate > startDate) {
       startDate = dojDate;
     }
     if (earliestLogDate && earliestLogDate < startDate) {
@@ -1202,7 +1261,10 @@ export const buildMonthlyAttendanceExport = async ({
     logs: enrichedLogs,
     summary,
     meta: {
-      month,
+      month: range.month,
+      fromDate: rangeStart,
+      toDate: rangeEnd,
+      displayRange: `${formatDateDMY(rangeStart)} - ${formatDateDMY(rangeEnd)}`,
       workMode: workModeFilter || "all",
       today: todayIST,
       generatedAt: now.toISOString(),
@@ -1220,13 +1282,15 @@ export const exportFullMonth = async (req, res) => {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const { month, adminId, workMode } = req.query;
-    if (!month || !/^\d{4}-\d{2}$/.test(String(month))) {
-      return res.status(400).json({ message: "Valid month required (YYYY-MM)" });
+    const { month, fromDate, toDate, adminId, workMode } = req.query;
+    const range = resolveDateRange({ fromDate, toDate, month });
+    if (range.error) {
+      return res.status(400).json({ message: range.error });
     }
 
     const result = await buildMonthlyAttendanceExport({
-      month: String(month),
+      fromDate: range.rangeStart,
+      toDate: range.rangeEnd,
       adminId: adminId || "all",
       workMode: workMode || "",
     });
@@ -1234,6 +1298,7 @@ export const exportFullMonth = async (req, res) => {
     return res.json(result);
   } catch (err) {
     console.error("Export-full error:", err);
-    return res.status(500).json({ message: "Export failed" });
+    const status = err?.statusCode || 500;
+    return res.status(status).json({ message: err?.statusCode ? err.message : "Export failed" });
   }
 };

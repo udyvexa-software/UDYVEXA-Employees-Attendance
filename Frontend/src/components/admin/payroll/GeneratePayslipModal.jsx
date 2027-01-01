@@ -42,9 +42,11 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
     setSubmitting(true);
 
     const varAllowance = Number(payslipData.variableAllowance) || 0;
+    const specialAllowance = Number(memberData.specialAllowance) || 0;
     const gross =
       (Number(memberData.basicSalary) || 0) +
       (Number(memberData.houseRentAllowance) || 0) +
+      specialAllowance +
       varAllowance;
     const totalDeductions =
       (Number(memberData.employeePF) || 0) +
@@ -63,12 +65,18 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
       month: istMonth, // YYYY-MM (IST)
       totalDays,
       payableDays,
+      annualCTC: Number(memberData.annualCTC) || 0,
+      employerPF: Number(memberData.employerPF) || 0,
+      pfMode: memberData.pfMode || "cap",
       earnings: [
         { label: "Basic Salary", amount: memberData.basicSalary || 0 },
         {
           label: "House Rent Allowance",
           amount: memberData.houseRentAllowance || 0,
         },
+        ...(specialAllowance > 0
+          ? [{ label: "Special / Conveyance Allowance", amount: specialAllowance }]
+          : []),
         { label: "Variable Allowance", amount: varAllowance },
       ],
       deductions: [
@@ -190,6 +198,14 @@ const GeneratePayslipModal = ({ isOpen, onClose, onPayslipGenerated }) => {
                 <div className="flex justify-between">
                   <span>HRA</span>
                   <span className="font-semibold text-slate-800">₹ {selectedMemberData.houseRentAllowance || 0}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Special / Conveyance Allowance</span>
+                  <span className="font-semibold text-slate-800">₹ {selectedMemberData.specialAllowance || 0}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Employer PF (CTC)</span>
+                  <span className="font-semibold text-slate-800">₹ {selectedMemberData.employerPF || 0}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Employee PF</span>
